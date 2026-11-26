@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# IDE
+.idea/
+.vscode/
+
+# Local runtime artifacts
+info.log
+*.log
+database.db
+*.db
+
+# Secrets
+.env
