@@ -218,8 +218,8 @@ class BitmexClient:
         self.subscribe_channel("instrument")
         self.subscribe_channel("trade")
 
-    def _on_close(self, ws):
-        logger.warning("Bitmex Websocket connection closed")
+    def _on_close(self, ws, close_status_code, close_msg):
+        logger.warning("Bitmex Websocket connection closed (code=%s, reason=%s)", close_status_code, close_msg)
 
     def _on_error(self, ws, msg: str):
         logger.error("Bitmex connection error: %s", msg)

@@ -264,9 +264,9 @@ class BinanceFuturesClient:
             self.subscribe_channel([self.contracts["BTCUSDT"]], "bookTicker")
 
 
-    def _on_close(self, ws):
+    def _on_close(self, ws, close_status_code, close_msg):
         self.ws_connected = False
-        logger.info("binance websocket closed")
+        logger.info("binance websocket closed (code=%s, reason=%s)", close_status_code, close_msg)
 
     def _on_error(self, ws, msg: str):
         logger.info("binance connection error %s", msg)
