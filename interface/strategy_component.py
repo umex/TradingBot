@@ -5,7 +5,8 @@ import typing
 from interface.styling import *
 from interface.scrollable_frame import ScrollableFrame
 from engine.connectors.binance_futures import BinanceFuturesClient
-from engine.strategies import TechnicalStrategy, BreakoutStrategy, Strategy
+from engine.factory import build_strategy, start_strategy, stop_strategy, StrategyConfigError, StrategyStartError
+from engine.strategies import Strategy
 from utils import *
 from database.database import WorkspaceData
 
@@ -210,56 +211,30 @@ class StrategyEditor(tk.Frame):
 
     def _switch_strategy(self, b_index: int):
 
-        for param in ["balance_pct", "take_profit", "stop_loss"]:
-            if self.body_widgets[param][b_index].get() == "":
-                self.root.logging_frame.add_log(f"Missing {param} parameter")
-                return
-
         strat_selected = self.body_widgets['strategy_type_var'][b_index].get()
-
-        for param in self.extra_params[strat_selected]:
-            if self.additional_parameters[b_index][param['code_name']] is None:
-                self.root.logging_frame.add_log(f"Missing {param['code_name']} parameter")
-                return
-
-        symbol = self.body_widgets['contract_var'][b_index].get().split("_")[0]
+        # Split from the right: quarterly futures symbols such as BTCUSDT_250627 contain an underscore themselves
+        symbol, exchange = self.body_widgets['contract_var'][b_index].get().rsplit("_", 1)
         timeframe = self.body_widgets['timeframe_var'][b_index].get()
-        exchange = self.body_widgets['contract_var'][b_index].get().split("_")[1]
 
-        contract = self._exchanges[exchange].contracts[symbol]
-
-        balance_pct = float(self.body_widgets['balance_pct'][b_index].get())
-        take_profit = float(self.body_widgets['take_profit'][b_index].get())
-        stop_loss = float(self.body_widgets['stop_loss'][b_index].get())
-
-        # cget dobi tekst iz gumba
         if self.body_widgets['activation'][b_index].cget("text") == "OFF":
 
-            if strat_selected == "Technical":
-                new_strategy = TechnicalStrategy(self._exchanges[exchange], contract, exchange, timeframe, balance_pct, take_profit, stop_loss, self.additional_parameters[b_index])
+            config = {
+                "strategy_type": strat_selected,
+                "exchange": exchange,
+                "symbol": symbol,
+                "timeframe": timeframe,
+                "params": self.additional_parameters[b_index],
+            }
+            for param in ["balance_pct", "take_profit", "stop_loss"]:
+                text = self.body_widgets[param][b_index].get()
+                config[param] = float(text) if text != "" else None
 
-            elif strat_selected == "Breakout":
-                new_strategy = BreakoutStrategy(self._exchanges[exchange], contract, exchange, timeframe, balance_pct, take_profit, stop_loss, self.additional_parameters[b_index])
-            else:
+            try:
+                new_strategy = build_strategy(config, self._exchanges)
+                start_strategy(new_strategy, b_index)
+            except (StrategyConfigError, StrategyStartError) as e:
+                self.root.logging_frame.add_log(str(e))
                 return
-
-            # Collects historical data. It is just one API call so that is ok, but be careful not to call methods
-            # that would lock the UI for too long.
-            # For example don't make a query to a database containing billions of rows, your interface would freeze.
-
-            new_strategy.candles = self._exchanges[exchange].get_historical_candles(contract, timeframe)
-
-            if len(new_strategy.candles) == 0:
-                self.root.logging_frame.add_log(f"No historical data retrieved for {contract.symbol}")
-                return
-
-            new_strategy._check_signal()
-
-            if exchange == "Binance":
-                self._exchanges[exchange].subscribe_channel([contract], "aggTrade")
-                self._exchanges[exchange].subscribe_channel([contract], "bookTicker")
-
-            self._exchanges[exchange].strategies[b_index] = new_strategy
 
             for param in self._base_params:
                 code_name = param['code_name']
@@ -271,7 +246,7 @@ class StrategyEditor(tk.Frame):
             self.root.logging_frame.add_log(f"{strat_selected} strategy on {symbol} / {timeframe} started")
 
         else:
-            del self._exchanges[exchange].strategies[b_index]
+            stop_strategy(self._exchanges[exchange], b_index)
 
             for param in self._base_params:
                 code_name = param['code_name']
@@ -281,8 +256,6 @@ class StrategyEditor(tk.Frame):
 
             self.body_widgets['activation'][b_index].config(bg="darkred", text="OFF")
             self.root.logging_frame.add_log(f"{strat_selected} strategy on {symbol} / {timeframe} stopped")
-
-        return
 
     def _load_workspace(self):
 
