@@ -1,4 +1,4 @@
-# TradingBot.Alpaca
+# TradingBot
 
 Learning project from 2021, revived for Alpaca.
 
