@@ -67,10 +67,8 @@ class BinanceFuturesClient:
         self.logs.append({"log": msg, "displayed": False})
 
     def _generate_signature(self, data: typing.Dict) -> str:
-        # self.secret_key.encode() -> spremenimo string v byte
         return hmac.new(self._secret_key.encode(), urlencode(data).encode(), hashlib.sha256).hexdigest()
 
-    # if we add _ the method is private
     def _make_request(self, method: str, endpoint: str, data: typing.Dict):
         if method == "GET":
             try:
@@ -108,7 +106,7 @@ class BinanceFuturesClient:
         if self.futures:
             exchange_info = self._make_request("GET", "/fapi/v1/exchangeInfo", dict())
         else:
-            exchange_info = self._make_request("GET", "/api/v3/exchangeInfo", dict()) # ta dict sem poslal namesto None, da pycharm ne jamra
+            exchange_info = self._make_request("GET", "/api/v3/exchangeInfo", dict())
 
         contracts = dict()
 
@@ -252,8 +250,6 @@ class BinanceFuturesClient:
         # the binance websocket supports a maximum of 200 streams in a single connection. An alternative to
         # subscribing to all the bookTicker channels is to subscribe to: !bookTicker channel without specifiying a
         # symbol. it is a single stream for all the symbols
-        # self.subscribe_channel(list(self.contracts.values()), "bookTicker")
-        # self.subscribe_channel(list(self.contracts.values()), "aggTrade")
 
         """
         self.subscribe_channel([self.contracts["BTCUSDT"]], "bookTicker")
@@ -276,8 +272,6 @@ class BinanceFuturesClient:
         logger.info("binance connection error %s", msg)
 
     def _on_message(self, ws, msg: str):
-        # print(msg)
-
         data = json.loads(msg)
 
         if "e" in data:
@@ -302,9 +296,6 @@ class BinanceFuturesClient:
                                         trade.pnl = (trade.entry_price - self.prices[symbol][ 'ask']) * trade.quantity
                 except RuntimeError as e:  # Handles the case  the dictionary is modified while loop through it
                     logger.error("Error while looping through the Binance strategies: %s", e)
-
-                # if symbol == "BTCBUSD":
-                #    self.add_log(symbol + " " + str(self.prices[symbol]['bid']) + " / " +  str(self.prices[symbol]['ask']))
             if data['e'] == "aggTrade":
                 symbol = data['s']
 

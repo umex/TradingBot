@@ -104,8 +104,7 @@ class StrategyEditor(tk.Frame):
                 self.body_widgets[code_name + "_var"][b_index] = tk.StringVar()
                 self.body_widgets[code_name + "_var"][b_index].set(base_param['values'][0])
                 self.body_widgets[code_name][b_index] = tk.OptionMenu(self._body_frame.sub_frame, self.body_widgets[code_name + "_var"][b_index], *base_param['values'])
-                # *["BTCUSD", "ADAUSD", "ETHUSD"] = "BTCUSD", "ADAUSD", "ETHUSD" ---> tako deluje *base_param['values']
-                # če ni vsaj enega elementa v base_param['values'] to ne bo deloval zato je self._all_contracts inicaliziran
+                # tk.OptionMenu needs at least one value, so base_param['values'] must never be empty
                 self.body_widgets[code_name][b_index].config(width=base_param['width'], bd=0, indicatoron=0)
 
             elif base_param['widget'] == tk.Entry:
@@ -118,8 +117,7 @@ class StrategyEditor(tk.Frame):
                                                                  validatecommand=(self._valid_float, "%P"))
 
             elif base_param['widget'] == tk.Button:
-                #ta frozen_command spremenljivka je tle zato ker bi se zaradi loopa in nacina kako lambda deluje vsem gumbom nastavila
-                #zadnja vrednost loopa. zato si jo moramo shraniti v spremenljivko
+                # The default argument freezes the command for this row; a plain lambda would bind the last loop value
                 self.body_widgets[code_name][b_index] = tk.Button(self._body_frame.sub_frame, text=base_param['text'],
                                                                   bg=base_param['bg'], fg=FG_COLOR, font=GLOBAL_FONT,
                                                                   width=base_param['width'],
@@ -206,7 +204,6 @@ class StrategyEditor(tk.Frame):
             if self._extra_input[code_name].get() == "":
                 self.additional_parameters[b_index][code_name] = None
             else:
-                # tole je cast: param['data_type'](self._extra_input[code_name].get())
                 self.additional_parameters[b_index][code_name] = param['data_type'](self._extra_input[code_name].get())
         self._popup_window.destroy()
         return

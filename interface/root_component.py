@@ -15,7 +15,6 @@ import logging
 logger = logging.getLogger()  # This will be the same logger object as the one configured in main.py
 
 
-# Root(tk.Tk) this is inheritance
 class Root(tk.Tk):
     def __init__(self, binance: BinanceFuturesClient):
         super().__init__()
@@ -50,15 +49,11 @@ class Root(tk.Tk):
         self._strategy_frame = StrategyEditor(self, self.binance, self._right_frame, bg=BG_COLOR)
         self._strategy_frame.pack(side=tk.TOP, pady=15)
 
-        ##self._trades_frame = TradesWatch(self.binance.contracts, self._right_frame, bg=BG_COLOR)
         self._trades_frame = TradesWatch(self._right_frame, bg=BG_COLOR)
         self._trades_frame.pack(side=tk.TOP, pady=15)
 
 
-
         self._update_ui()
-
-        # self._logging_frame.add_log("Test vlvlvlv")
 
     def _ask_before_close(self):
 
@@ -72,10 +67,8 @@ class Root(tk.Tk):
         if result == "yes":
             self.binance.reconnect = False  # Avoids the infinite reconnect loop in _start_ws()
             self.binance.ws.close()
-            # self.bitmex.reconnect = False
-            # self.bitmex.ws.close()
 
-            self.destroy()  # Destr
+            self.destroy()
 
 
     # only here we can update the ui
@@ -125,7 +118,6 @@ class Root(tk.Tk):
                 if exchange == "Binance":
                     if symbol not in self.binance.contracts:
                         continue
-                    #to je blo prej zakomentrian
                     if symbol not in self.binance.ws_subscriptions["bookTicker"] and self.binance.ws_connected:
                         self.binance.subscribe_channel([self.binance.contracts[symbol]], "bookTicker")
 
@@ -173,7 +165,6 @@ class Root(tk.Tk):
 
         self._watchlist_frame.db.save("watchlist", watchlist_symbols)
 
-        """"""
         # Strategies
 
         strategies = []

@@ -7,7 +7,6 @@ from threading import Timer
 import pandas as pd
 from models import *
 
-#TYPE_CHECKING je na začetku k se program zažene false uporabimo ga samo zato da lahko inicaliziramo client in klicemo vse metode iz tega connectorja
 if TYPE_CHECKING:  # Import the connector class names only for typing purpose (the classes aren't actually imported)
     from connectors.binance_futures import BinanceFuturesClient
     from connectors.bitmex import BitmexClient
@@ -17,7 +16,7 @@ logger = logging.getLogger()
 TF_EQUIV = {"1m": 60, "5m": 300, "15m": 900, "30m": 900, "1h": 3600, "4h": 14400}
 
 class Strategy:
-    #ta union je v primeru da bi hoteli importat več clientov ->  client: Union["BitmexClient", "BinanceFuturesClient"]
+    # client could become Union["BitmexClient", "BinanceFuturesClient"] once several connectors are supported
     def __init__(self, client: "BinanceFuturesClient", contract: Contract, exchange: str, timeframe: str, balance_pct: float, take_profit: float, stop_loss: float, strat_name):
 
         self.client = client
@@ -42,16 +41,12 @@ class Strategy:
         self.logs.append({"log": msg, "displayed": False})
 
     def parse_trades(self, price: float, size: float, timestamp: int) -> str:
-        #3 possible cases
-        #1. Update the same current candle
-        #2. New Candle
-        #3. New candle + missing candles
+        # Three cases: update the current candle, open a new candle, or open a new candle after a gap
         timestamp_diff = int(time.time() * 1000) - timestamp
         if timestamp_diff >= 2000:
             logger.warning("%s %s: %s milliseconds of difference between the current time and the trade time",
                            self.exchange, self.contract.symbol, timestamp_diff)
 
-        #last candle
         last_candle = self.candles[-1]
 
         # Same Candle
@@ -139,12 +134,6 @@ class Strategy:
         :return:
         """
 
-        # Short is not allowed on Spot platforms
-        """
-        if self.client.platform == "binance_spot" and signal_result == -1:
-            return
-        """
-
         trade_size = self.client.get_trade_size(self.contract, self.candles[-1].close, self.balance_pct)
         if trade_size is None:
             return
@@ -226,10 +215,6 @@ class Strategy:
                 trade.status = "closed"
                 self.ongoing_position = False
 
-    def _open_market(self, trade: Trade):
-        return
-
-
 
 
 class TechnicalStrategy(Strategy):
@@ -240,8 +225,6 @@ class TechnicalStrategy(Strategy):
         self._ema_slow = other_params['ema_slow']
         self._ema_signal = other_params['ema_signal']
         self._rsi_length = other_params['rsi_length']
-
-        print("TechnicalStrategy")
 
     def _rsi(self) -> float:
         """
@@ -318,7 +301,7 @@ class TechnicalStrategy(Strategy):
         macd_line, macd_signal = self._macd()
         rsi = self._rsi()
 
-        print(rsi, macd_line, macd_signal)
+        logger.debug("%s %s RSI=%s MACD=%s signal=%s", self.contract.symbol, self.tf, rsi, macd_line, macd_signal)
 
         if rsi < 30 and macd_line > macd_signal:
             return 1

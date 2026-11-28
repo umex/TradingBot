@@ -49,8 +49,6 @@ class TradesWatch(tk.Frame):
         #time
         t_index = trade.time  # This is the trade row identifier, Unix Timestamp in milliseconds, so should be unique.
 
-        #dt_str = datetime.datetime.fromtimestamp(data['time'] / 1000).strftime("%b %d %H:%M")
-
         self.body_widgets['time'][t_index] = tk.Label(self._body_frame.sub_frame, text=trade.time, bg=BG_COLOR,
                                                       fg=FG_COLOR_2, font=GLOBAL_FONT, width=self._col_width)
         self.body_widgets['time'][t_index].grid(row=b_index, column=0)

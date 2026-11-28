@@ -106,7 +106,7 @@ class Watchlist(tk.Frame):
                                                      width=self._col_width)
         self.body_widgets['ask'][b_index].grid(row=b_index, column=3)
 
-        # lamba je nujna k mamo callbacke z argumenti da se ne izvede takoj
+        # Wrapped in a lambda so b_index is passed without calling the handler immediately
         self.body_widgets['remove'][b_index] = tk.Button(self._body_frame.sub_frame, text="X",
                                                          bg="darkred", fg=FG_COLOR, font=GLOBAL_FONT,
                                                          command=lambda: self._remove_symbol(b_index), width=4)

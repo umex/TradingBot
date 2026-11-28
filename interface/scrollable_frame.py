@@ -20,8 +20,6 @@ class ScrollableFrame(tk.Frame):
         self.sub_frame.bind("<Leave>", self._deactivate_mousewheel)
 
 
-        # anchor="nw" - prilepi ga northwest of the canvas
-        # (0, 0) - koordinate od tega top lefta
         self.canvas.create_window((0, 0), window=self.sub_frame, anchor="nw")  # Places the sub_frame in the canvas
 
         self.canvas.configure(yscrollcommand=self.vsb.set)  # Link the scrollbar and canvas together
