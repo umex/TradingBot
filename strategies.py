@@ -319,7 +319,7 @@ class TechnicalStrategy(Strategy):
         :return:
         """
 
-        if tick_type == "new_candle" and not self.open_postition:
+        if tick_type == "new_candle" and not self.ongoing_position:
             signal_result = self._check_signal()
 
             if signal_result in [-1, 1]:
