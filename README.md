@@ -27,8 +27,11 @@ rework.
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+cp .env.example .env   # then fill in your Binance Futures TESTNET key pair
+set -a; source .env; set +a
 python main.py
 ```
 
-Put your own Binance Futures **testnet** API key and secret into `main.py`
-where the placeholders are. Never use live keys with this code.
+Credentials are read from the `BINANCE_TESTNET_KEY` and
+`BINANCE_TESTNET_SECRET` environment variables. Never use live keys with
+this code.
