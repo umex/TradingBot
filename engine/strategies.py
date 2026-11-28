@@ -4,6 +4,7 @@ import time
 
 from threading import Timer
 
+from engine.events import events
 from engine.models import *
 from engine.signals import candles_to_df, technical_indicators, technical_signal, breakout_signal
 
@@ -35,11 +36,6 @@ class Strategy:
 
         self.candles: List[Candle] = []
         self.trades: List[Trade] = []
-        self.logs = []
-
-    def _add_log(self, msg: str):
-        logger.info("%s", msg)
-        self.logs.append({"log": msg, "displayed": False})
 
     def parse_trades(self, price: float, size: float, timestamp: int) -> str:
         # Three cases: update the current candle, open a new candle, or open a new candle after a gap
@@ -142,12 +138,12 @@ class Strategy:
         order_side = "buy" if signal_result == 1 else "sell"
         position_side = "long" if signal_result == 1 else "short"
 
-        self._add_log(f"{position_side.capitalize()} signal on {self.contract.symbol} {self.tf}")
+        events.info(f"{position_side.capitalize()} signal on {self.contract.symbol} {self.tf}")
 
         order_status = self.client.place_order(self.contract, "MARKET", trade_size, order_side)
 
         if order_status is not None:
-            self._add_log(f"{order_side.capitalize()} order placed on {self.exchange} | Status: {order_status.status}")
+            events.info(f"{order_side.capitalize()} order placed on {self.exchange} | Status: {order_status.status}")
 
             self.ongoing_position = True
 
@@ -197,7 +193,7 @@ class Strategy:
 
         if tp_triggered or sl_triggered:
 
-            self._add_log(f"{'Stop loss' if sl_triggered else 'Take profit'} for {self.contract.symbol} {self.tf} "
+            events.info(f"{'Stop loss' if sl_triggered else 'Take profit'} for {self.contract.symbol} {self.tf} "
                           f"| Current Price = {price} (Execution price was {trade.entry_price})")
 
             order_side = "SELL" if trade.side == "long" else "BUY"
@@ -212,7 +208,7 @@ class Strategy:
             order_status = self.client.place_order(self.contract, "MARKET", trade.quantity, order_side)
 
             if order_status is not None:
-                self._add_log(f"Exit order on {self.contract.symbol} {self.tf} placed successfully")
+                events.info(f"Exit order on {self.contract.symbol} {self.tf} placed successfully")
                 trade.status = "closed"
                 self.ongoing_position = False
 

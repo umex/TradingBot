@@ -1,4 +1,6 @@
 import json
+import logging.handlers
+import queue
 import tkinter as tk
 from tkinter.messagebox import askquestion
 
@@ -8,6 +10,7 @@ from interface.watchlist_component import Watchlist
 from interface.trades_component import TradesWatch
 from interface.strategy_component import StrategyEditor
 from engine.connectors.binance_futures import BinanceFuturesClient
+from engine.events import EVENTS_LOGGER_NAME
 
 
 import logging
@@ -46,6 +49,11 @@ class Root(tk.Tk):
         self.logging_frame = Logging(self._left_frame, bg=BG_COLOR)
         self.logging_frame.pack(side=tk.TOP, pady=15)
 
+        # Engine events arrive from the websocket thread; queue them and show them from the Tk thread
+        self._events_queue = queue.SimpleQueue()
+        self._events_handler = logging.handlers.QueueHandler(self._events_queue)
+        logging.getLogger(EVENTS_LOGGER_NAME).addHandler(self._events_handler)
+
         self._strategy_frame = StrategyEditor(self, self.binance, self._right_frame, bg=BG_COLOR)
         self._strategy_frame.pack(side=tk.TOP, pady=15)
 
@@ -67,6 +75,7 @@ class Root(tk.Tk):
         if result == "yes":
             self.binance.reconnect = False  # Avoids the infinite reconnect loop in _start_ws()
             self.binance.ws.close()
+            logging.getLogger(EVENTS_LOGGER_NAME).removeHandler(self._events_handler)
 
             self.destroy()
 
@@ -74,23 +83,16 @@ class Root(tk.Tk):
     # only here we can update the ui
     def _update_ui(self):
 
-        # Logs
-        for log in self.binance.logs:
-            if not log['displayed']:
-                self.logging_frame.add_log(log['log'])
-                log['displayed'] = True
+        # Engine events
+        while not self._events_queue.empty():
+            self.logging_frame.add_log(self._events_queue.get_nowait().getMessage())
 
-        # Trades and Logs
+        # Trades
         for client in [self.binance]:
 
             try:  # try...except statement to handle the case when a dictionary is updated during the following loops
 
                 for b_index, strat in client.strategies.items():
-                    for log in strat.logs:
-                        if not log['displayed']:
-                            self.logging_frame.add_log(log['log'])
-                            log['displayed'] = True
-
                     # Update the Trades component (add a new trade, change status/PNL)
 
                     for trade in strat.trades:
