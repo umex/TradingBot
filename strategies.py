@@ -13,7 +13,7 @@ if TYPE_CHECKING:  # Import the connector class names only for typing purpose (t
 logger = logging.getLogger()
 
 # TF_EQUIV is used in parse_trades() to compare the last candle timestamp to the new trade timestamp
-TF_EQUIV = {"1m": 60, "5m": 300, "15m": 900, "30m": 900, "1h": 3600, "4h": 14400}
+TF_EQUIV = {"1m": 60, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400}
 
 class Strategy:
     # client could become Union["BitmexClient", "BinanceFuturesClient"] once several connectors are supported
