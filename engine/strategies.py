@@ -4,8 +4,8 @@ import time
 
 from threading import Timer
 
-import pandas as pd
 from engine.models import *
+from engine.signals import candles_to_df, technical_indicators, technical_signal, breakout_signal
 
 if TYPE_CHECKING:  # Import the connector class names only for typing purpose (the classes aren't actually imported)
     from engine.connectors.binance_futures import BinanceFuturesClient
@@ -227,89 +227,21 @@ class TechnicalStrategy(Strategy):
         self._ema_signal = other_params['ema_signal']
         self._rsi_length = other_params['rsi_length']
 
-    def _rsi(self) -> float:
-        """
-        Compute the Relative Strength Index.
-        :return: The RSI value of the previous candlestick
-        """
+    def _check_signal(self) -> int:
 
         """
-        Forumula:
-        100 - 100/ 1+ RS
-        
-        RS = Relative strength
-        
-        Rs = Average Gain / Average Loss
-        
-        """
-
-        close_list = []
-        for candle in self.candles:
-            close_list.append(candle.close)
-
-        closes = pd.Series(close_list)
-
-        # Calculate the different between the value of one row and the value of the row before
-        delta = closes.diff().dropna()
-
-        up, down = delta.copy(), delta.copy()
-        up[up < 0] = 0
-        down[down > 0] = 0  # Keep only the negative change, others are set to 0
-
-        avg_gain = up.ewm(com=(self._rsi_length - 1), min_periods=self._rsi_length).mean()
-        avg_loss = down.abs().ewm(com=(self._rsi_length - 1), min_periods=self._rsi_length).mean()
-
-        rs = avg_gain / avg_loss  # Relative Strength
-
-        rsi = 100 - 100 / (1 + rs)
-        rsi = rsi.round(2)
-
-        return rsi.iloc[-2]
-
-    # MACD Calculation steps
-    # 1) Fast EMA Calculation
-    # 2) Slow EMA Calculation
-    # 3) Fast EMA - Slow EMA
-    # 4) EMA on the result of 3)
-    def _macd(self) -> Tuple[float, float]:
-        """
-           Compute the MACD and its Signal line.
-           :return: The MACD and the MACD Signal value of the previous candlestick
-        """
-
-        close_list = []
-        for candle in self.candles:
-            close_list.append(candle.close)  # Use only the close price of each candlestick for the calculations
-
-        closes = pd.Series(close_list)  # Converts the close prices list to a pandas Series.
-
-        ema_fast = closes.ewm(span=self._ema_fast).mean()  # Exponential Moving Average method; ewm - provides exponential weighted functions
-        ema_slow = closes.ewm(span=self._ema_slow).mean()
-
-        macd_line = ema_fast - ema_slow
-        macd_signal = macd_line.ewm(span=self._ema_signal).mean()
-
-        return macd_line.iloc[-2], macd_signal.iloc[-2]
-
-    def _check_signal(self):
-
-        """
-        Compute technical indicators and compare their value to some predefined levels to know whether to go Long,
-        Short, or do nothing.
+        Compute RSI and MACD on the candles and turn them into a Long, Short or no signal.
         :return: 1 for a Long signal, -1 for a Short signal, 0 for no signal
         """
 
-        macd_line, macd_signal = self._macd()
-        rsi = self._rsi()
+        candles = candles_to_df(self.candles)
+        params = (self._rsi_length, self._ema_fast, self._ema_slow, self._ema_signal)
 
-        logger.debug("%s %s RSI=%s MACD=%s signal=%s", self.contract.symbol, self.tf, rsi, macd_line, macd_signal)
+        rsi_value, macd_value, signal_value = technical_indicators(candles, *params)
+        logger.debug("%s %s RSI=%s MACD=%s signal=%s", self.contract.symbol, self.tf, rsi_value, macd_value,
+                     signal_value)
 
-        if rsi < 30 and macd_line > macd_signal:
-            return 1
-        elif rsi > 70 and macd_line < macd_signal:
-            return -1
-        else:
-            return 0
+        return technical_signal(candles, *params)
 
     def check_trade(self, tick_type: str):
 
@@ -339,12 +271,8 @@ class BreakoutStrategy(Strategy):
         :return: 1 for a Long signal, -1 for a Short signal, 0 for no signal
         """
 
-        if self.candles[-1].close > self.candles[-2].high and self.candles[-1].volume > self._min_volume:
-            return 1
-        elif self.candles[-1].close < self.candles[-2].low and self.candles[-1].volume > self._min_volume:
-            return -1
-        else:
-            return 0
+        # Only the last two candles matter, so avoid building a DataFrame of the whole history on every tick
+        return breakout_signal(candles_to_df(self.candles[-2:]), self._min_volume)
 
     def check_trade(self, tick_type: str):
 
