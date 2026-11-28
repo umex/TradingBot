@@ -1,7 +1,7 @@
 import tkinter as tk
 
 from interface.styling import *
-from models import *
+from engine.models import *
 from interface.autocomplete_widget import Autocomplete
 from interface.scrollable_frame import ScrollableFrame
 import typing

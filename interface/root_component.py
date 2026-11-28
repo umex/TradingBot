@@ -7,7 +7,7 @@ from interface.logging_component import Logging
 from interface.watchlist_component import Watchlist
 from interface.trades_component import TradesWatch
 from interface.strategy_component import StrategyEditor
-from connectors.binance_futures import BinanceFuturesClient
+from engine.connectors.binance_futures import BinanceFuturesClient
 
 
 import logging

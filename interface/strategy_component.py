@@ -4,8 +4,8 @@ import typing
 
 from interface.styling import *
 from interface.scrollable_frame import ScrollableFrame
-from connectors.binance_futures import BinanceFuturesClient
-from strategies import TechnicalStrategy, BreakoutStrategy, Strategy
+from engine.connectors.binance_futures import BinanceFuturesClient
+from engine.strategies import TechnicalStrategy, BreakoutStrategy, Strategy
 from utils import *
 from database.database import WorkspaceData
 

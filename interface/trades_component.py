@@ -1,6 +1,6 @@
 import tkinter as tk
 from interface.styling import *
-from models import *
+from engine.models import *
 import typing
 from interface.styling import *
 from interface.scrollable_frame import ScrollableFrame

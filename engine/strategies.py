@@ -5,11 +5,11 @@ import time
 from threading import Timer
 
 import pandas as pd
-from models import *
+from engine.models import *
 
 if TYPE_CHECKING:  # Import the connector class names only for typing purpose (the classes aren't actually imported)
-    from connectors.binance_futures import BinanceFuturesClient
-    from connectors.bitmex import BitmexClient
+    from engine.connectors.binance_futures import BinanceFuturesClient
+    from engine.connectors.bitmex import BitmexClient
 logger = logging.getLogger()
 
 # TF_EQUIV is used in parse_trades() to compare the last candle timestamp to the new trade timestamp

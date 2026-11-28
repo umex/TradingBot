@@ -2,7 +2,7 @@ import os
 import sys
 import tkinter as tk
 import logging
-from connectors.binance_futures import BinanceFuturesClient
+from engine.connectors.binance_futures import BinanceFuturesClient
 
 from interface.root_component import Root
 

@@ -16,7 +16,7 @@ import dateutil.parser
 
 import threading
 
-from models import *
+from engine.models import *
 
 
 logger = logging.getLogger()

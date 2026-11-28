@@ -8,11 +8,11 @@ import threading
 import json
 import typing
 
-from models import *
+from engine.models import *
 
 from urllib.parse import urlencode
 
-from strategies import TechnicalStrategy, BreakoutStrategy
+from engine.strategies import TechnicalStrategy, BreakoutStrategy
 
 logger = logging.getLogger()
 
