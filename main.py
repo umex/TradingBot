@@ -1,8 +1,8 @@
-import os
 import sys
 import tkinter as tk
 import logging
 from engine.connectors.binance_futures import BinanceFuturesClient
+from engine.credentials import binance_testnet_credentials, MissingCredentialsError
 
 from interface.root_component import Root
 
@@ -22,24 +22,13 @@ logger.addHandler(stream_handler)
 logger.addHandler(file_handler)
 
 
-def load_credentials() -> tuple[str, str]:
-    """
-    Read the Binance Futures testnet API key pair from the environment.
-    See .env.example for the variable names.
-    """
-    key = os.environ.get("BINANCE_TESTNET_KEY")
-    secret = os.environ.get("BINANCE_TESTNET_SECRET")
-
-    if not key or not secret:
-        logger.error("BINANCE_TESTNET_KEY and BINANCE_TESTNET_SECRET must be set (see .env.example)")
-        sys.exit(1)
-
-    return key, secret
-
-
 if __name__ == '__main__':
 
-    api_key, api_secret = load_credentials()
+    try:
+        api_key, api_secret = binance_testnet_credentials()
+    except MissingCredentialsError as e:
+        logger.error("%s", e)
+        sys.exit(1)
 
     binance = BinanceFuturesClient(api_key, api_secret, testnet=True, futures=True)
 
