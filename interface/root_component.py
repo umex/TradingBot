@@ -15,7 +15,7 @@ from engine.events import EVENTS_LOGGER_NAME
 
 import logging
 
-logger = logging.getLogger()  # This will be the same logger object as the one configured in main.py
+logger = logging.getLogger()  # The root logger, configured by cli.py
 
 
 class Root(tk.Tk):

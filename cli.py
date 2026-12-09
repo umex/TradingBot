@@ -1,11 +1,15 @@
 """
-Headless runner: start the strategies listed in a TOML config file on the
-Binance Futures testnet and run until interrupted.
+Command line entry point for the Binance Futures testnet bot.
 
-    python cli.py config.example.toml
+    python cli.py run config.example.toml   # headless: strategies from a TOML file
+    python cli.py gui                       # optional tkinter desktop app
 
 Credentials come from BINANCE_TESTNET_KEY and BINANCE_TESTNET_SECRET (see
-.env.example). Ctrl+C or SIGTERM (e.g. docker stop) shuts down cleanly.
+.env.example). In headless mode, Ctrl+C or SIGTERM (e.g. docker stop) shuts
+down cleanly.
+
+The GUI is imported only by the gui command, so the headless runner and the
+Docker image work without tkinter.
 """
 
 import argparse
@@ -28,11 +32,19 @@ logger = logging.getLogger("cli")
 
 
 def parse_args(argv: List[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Run trading strategies headless on the Binance Futures testnet.")
-    parser.add_argument("config", help="Path to a TOML config file (see config.example.toml)")
-    parser.add_argument("--status-interval", type=float, default=60,
-                        help="Seconds between status lines; 0 disables them (default: 60)")
-    parser.add_argument("-v", "--verbose", action="store_true", help="Log at DEBUG level, including HTTP requests")
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("-v", "--verbose", action="store_true", help="Log at DEBUG level, including HTTP requests")
+
+    parser = argparse.ArgumentParser(description="Run trading strategies on the Binance Futures testnet.")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+
+    run = commands.add_parser("run", parents=[common], help="Run the strategies from a TOML config file headless")
+    run.add_argument("config", help="Path to a TOML config file (see config.example.toml)")
+    run.add_argument("--status-interval", type=float, default=60,
+                     help="Seconds between status lines; 0 disables them (default: 60)")
+
+    commands.add_parser("gui", parents=[common], help="Open the tkinter desktop app (not available in the Docker image)")
+
     return parser.parse_args(argv)
 
 
@@ -91,10 +103,7 @@ def log_summary(strategies: Dict[int, Any]) -> None:
                            strategy.contract.symbol, t.side, t.quantity, t.entry_price)
 
 
-def main(argv: List[str]) -> int:
-    args = parse_args(argv)
-    setup_logging(args.verbose)
-
+def run_headless(args: argparse.Namespace) -> int:
     try:
         configs = load_config(args.config)
         api_key, api_secret = binance_testnet_credentials()
@@ -147,6 +156,41 @@ def main(argv: List[str]) -> int:
             stop_strategy(client, key)
         log_summary(running)
         close_client(client)
+
+
+def run_gui(args: argparse.Namespace) -> int:
+    try:
+        # Imported here so that only this command needs tkinter and the interface package
+        from interface.root_component import Root
+    except ImportError as e:
+        logger.error("The GUI is unavailable (%s). It needs tkinter and the interface package, "
+                     "neither of which is in the Docker image.", e)
+        return 1
+
+    try:
+        api_key, api_secret = binance_testnet_credentials()
+    except MissingCredentialsError as e:
+        logger.error("%s", e)
+        return 1
+
+    client = BinanceFuturesClient(api_key, api_secret, testnet=True, futures=True)
+    try:
+        Root(client).mainloop()
+    except KeyboardInterrupt:
+        logger.info("Interrupted, closing the GUI")
+    finally:
+        # The window's close button already does this; Ctrl+C in the terminal does not
+        close_client(client)
+    return 0
+
+
+def main(argv: List[str]) -> int:
+    args = parse_args(argv)
+    setup_logging(args.verbose)
+
+    if args.command == "gui":
+        return run_gui(args)
+    return run_headless(args)
 
 
 if __name__ == "__main__":

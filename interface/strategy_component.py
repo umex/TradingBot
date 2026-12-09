@@ -7,7 +7,7 @@ from interface.scrollable_frame import ScrollableFrame
 from engine.connectors.binance_futures import BinanceFuturesClient
 from engine.factory import build_strategy, start_strategy, stop_strategy, StrategyConfigError, StrategyStartError
 from engine.strategies import Strategy
-from utils import *
+from interface.utils import *
 from database.database import WorkspaceData
 
 class StrategyEditor(tk.Frame):
