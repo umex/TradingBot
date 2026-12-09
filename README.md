@@ -29,9 +29,31 @@ source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env   # then fill in your Binance Futures TESTNET key pair
 set -a; source .env; set +a
-python main.py
+python cli.py gui
 ```
+
+The GUI is optional: `cli.py gui` opens the 2021 tkinter app, and
+`cli.py run` (below) does the same trading without it.
 
 Credentials are read from the `BINANCE_TESTNET_KEY` and
 `BINANCE_TESTNET_SECRET` environment variables. Never use live keys with
 this code.
+
+## Running headless
+
+`cli.py run` runs the strategies listed in a TOML file without the GUI, logs to
+stdout, and shuts down cleanly on Ctrl+C or SIGTERM. Copy
+`config.example.toml` to start your own.
+
+```bash
+set -a; source .env; set +a
+python cli.py run config.example.toml
+```
+
+Or in a container, which ships only the engine and the CLI:
+
+```bash
+docker build -t tradingbot .
+docker run --rm --env-file .env tradingbot
+docker run --rm --env-file .env -v "$PWD/my-config.toml:/app/config.toml:ro" tradingbot run config.toml
+```

@@ -1,0 +1,13 @@
+.git
+.venv
+venv
+.idea
+.vscode
+__pycache__
+*.pyc
+.env
+*.log
+*.db
+interface
+database
+PLAN.md
