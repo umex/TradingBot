@@ -1,5 +1,7 @@
 # TradingBot
 
+[![Tests](https://github.com/umex/TradingBot/actions/workflows/tests.yml/badge.svg)](https://github.com/umex/TradingBot/actions/workflows/tests.yml)
+
 Learning project from 2021, revived for Alpaca.
 
 This started as my copy of a Python crypto trading bot course project in 2021:
@@ -45,6 +47,9 @@ this code.
 pip install -r requirements-dev.txt
 python -m pytest
 ```
+
+GitHub Actions runs the same suite on Python 3.12 and 3.14 for every push
+and pull request, and builds the Docker image.
 
 The tests run offline against a fake exchange client. They cover the
 indicators (RSI against hand-computed values, MACD against a written-out
