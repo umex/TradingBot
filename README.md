@@ -39,6 +39,18 @@ Credentials are read from the `BINANCE_TESTNET_KEY` and
 `BINANCE_TESTNET_SECRET` environment variables. Never use live keys with
 this code.
 
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+The tests run offline against a fake exchange client. They cover the
+indicators (RSI against hand-computed values, MACD against a written-out
+EMA), both signal functions, candle building from the trade stream,
+take-profit and stop-loss exits, the strategy factory, and the CLI config.
+
 ## Running headless
 
 `cli.py run` runs the strategies listed in a TOML file without the GUI, logs to
