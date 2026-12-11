@@ -1,0 +1,239 @@
+"""
+BotService runs strategies on one or more exchanges and reports on them.
+
+It owns the exchange clients and the running strategies. A client is created
+the first time a strategy needs its exchange, and each strategy gets a
+numeric id. `cli.py run` uses it today. The planned local JSON API and the
+command-line client will use it too, so every front end starts, stops and
+lists strategies the same way.
+
+Everything the service returns is plain data (dicts, lists, numbers and
+strings) that can go straight into JSON.
+
+Stopping a strategy does not close its position. Positions belong to the
+exchange and stay open there.
+"""
+
+import itertools
+import logging
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
+
+from engine.connectors.alpaca import AlpacaClient
+from engine.connectors.binance_futures import BinanceFuturesClient
+from engine.credentials import alpaca_paper_credentials, binance_testnet_credentials
+from engine.factory import StrategyConfigError, build_strategy, start_strategy, stop_strategy
+from engine.models import Trade
+from engine.strategies import Strategy
+
+logger = logging.getLogger("service")
+
+WS_CONNECT_TIMEOUT_S = 15
+
+# (credentials loader, client constructor)
+ExchangeSpec = Tuple[Callable[[], Tuple[str, str]], Callable[[str, str], Any]]
+
+# Exchange name in a strategy spec -> how to connect to it. Test and paper environments only.
+EXCHANGES: Dict[str, ExchangeSpec] = {
+    "Binance": (binance_testnet_credentials, lambda key, secret: BinanceFuturesClient(key, secret, testnet=True,
+                                                                                      futures=True)),
+    "Alpaca": (alpaca_paper_credentials, lambda key, secret: AlpacaClient(key, secret, paper=True)),
+}
+
+
+class ExchangeConnectError(RuntimeError):
+    """An exchange client was created but is not usable (no contracts, or the websocket did not connect)."""
+
+
+class UnknownStrategyError(LookupError):
+    """No running strategy has the given id."""
+
+
+def wait_for_websocket(client: Any, timeout_s: float) -> bool:
+    deadline = time.monotonic() + timeout_s
+    while not client.ws_connected:
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.2)
+    return True
+
+
+def close_client(client: Any) -> None:
+    client.reconnect = False  # Stops the reconnect loop in _start_ws()
+    if hasattr(client, "ws"):
+        client.ws.close()
+
+
+def describe(info: Mapping[str, Any]) -> str:
+    """One-line label for a strategy as returned by list_strategies(), e.g. 'Breakout Alpaca BTC/USD 1m'."""
+    return f"{info['strategy_type']} {info['exchange']} {info['symbol']} {info['timeframe']}"
+
+
+def _iso(timestamp_s: Optional[float]) -> Optional[str]:
+    if timestamp_s is None:
+        return None
+    return datetime.fromtimestamp(timestamp_s, timezone.utc).isoformat(timespec="seconds")
+
+
+def _trade_info(strategy_id: int, trade: Trade) -> Dict[str, Any]:
+    return {"strategy_id": strategy_id, "opened_at": _iso(trade.time / 1000), "symbol": trade.contract.symbol,
+            "side": trade.side, "status": trade.status, "entry_price": trade.entry_price,
+            "quantity": trade.quantity, "pnl": trade.pnl, "entry_id": trade.entry_id}
+
+
+@dataclass
+class _Entry:
+    id: int
+    spec: Dict[str, Any]
+    strategy: Strategy
+    status: str = "running"
+    started_at: float = field(default_factory=time.time)
+    stopped_at: Optional[float] = None
+
+
+class BotService:
+    def __init__(self, exchanges: Mapping[str, ExchangeSpec] = EXCHANGES,
+                 ws_timeout_s: float = WS_CONNECT_TIMEOUT_S):
+        self._exchanges = exchanges
+        self._ws_timeout_s = ws_timeout_s
+        self._clients: Dict[str, Any] = {}
+        self._entries: Dict[int, _Entry] = {}
+        self._ids = itertools.count(1)
+        # Starting a strategy can block for seconds (connecting, loading history), so it has its own lock and
+        # list/stop calls only wait for the short state updates
+        self._start_lock = threading.Lock()
+        self._lock = threading.Lock()
+
+    def connect(self, exchanges: Iterable[str]) -> None:
+        """
+        Create the clients for the given exchanges that are not connected yet. Credentials for all of them are
+        read before any client is created, so a missing key fails before anything connects.
+        :raises StrategyConfigError: An exchange name is unknown.
+        :raises MissingCredentialsError: A credential environment variable is not set.
+        :raises ExchangeConnectError: A client returned no contracts or its websocket did not connect.
+        """
+        names = [name for name in dict.fromkeys(exchanges) if name not in self._clients]
+
+        unknown = [name for name in names if name not in self._exchanges]
+        if unknown:
+            raise StrategyConfigError(f"Unknown exchange {', '.join(map(repr, unknown))} "
+                                      f"(choose from {', '.join(self._exchanges)})")
+
+        credentials = {name: self._exchanges[name][0]() for name in names}
+
+        for name in names:
+            self._clients[name] = self._connect_one(name, *credentials[name])
+
+    def _connect_one(self, name: str, key: str, secret: str) -> Any:
+        client = self._exchanges[name][1](key, secret)
+
+        if not client.contracts:
+            close_client(client)
+            raise ExchangeConnectError(f"{name} returned no contracts, so no strategy can start")
+
+        # Wait before anything else: closing a websocket while it is still connecting races its thread
+        if not wait_for_websocket(client, self._ws_timeout_s):
+            close_client(client)
+            raise ExchangeConnectError(f"{name} websocket did not connect within {self._ws_timeout_s} seconds")
+
+        return client
+
+    def start_strategy(self, spec: Mapping[str, Any]) -> int:
+        """Start one strategy from a factory config dict (see engine/factory.py) and return its id."""
+        return self.start_strategies([spec])[0]
+
+    def start_strategies(self, specs: Iterable[Mapping[str, Any]]) -> List[int]:
+        """
+        Start several strategies and return their ids. Every spec is validated before any strategy starts, so a
+        typo in the last one doesn't leave the first ones running. A strategy that fails to start (e.g. no
+        historical data) raises StrategyStartError; the ones started before it keep running.
+        """
+        specs = [dict(spec) for spec in specs]
+
+        with self._start_lock:
+            self.connect(spec.get("exchange") for spec in specs)
+            strategies = [build_strategy(spec, self._clients) for spec in specs]
+
+            ids = []
+            for spec, strategy in zip(specs, strategies):
+                strategy_id = next(self._ids)
+                start_strategy(strategy, strategy_id)
+                with self._lock:
+                    self._entries[strategy_id] = _Entry(strategy_id, spec, strategy)
+                ids.append(strategy_id)
+                logger.info("Started strategy %s: %s %s %s %s", strategy_id, strategy.strat_name, strategy.exchange,
+                            strategy.contract.symbol, strategy.tf)
+
+        return ids
+
+    def stop_strategy(self, strategy_id: int) -> Dict[str, Any]:
+        """
+        Stop a running strategy and return its final state. Its open position, if any, stays on the exchange.
+        :raises UnknownStrategyError: No running strategy has this id.
+        """
+        with self._lock:
+            entry = self._entries.get(strategy_id)
+            if entry is None or entry.status != "running":
+                raise UnknownStrategyError(f"No running strategy with id {strategy_id}")
+
+            stop_strategy(entry.strategy.client, strategy_id)
+            entry.status = "stopped"
+            entry.stopped_at = time.time()
+            info = self._info(entry)
+
+        logger.info("Stopped strategy %s: %s", strategy_id, describe(info))
+        return info
+
+    def list_strategies(self) -> List[Dict[str, Any]]:
+        """Every strategy started since the service was created, running and stopped, oldest first."""
+        with self._lock:
+            return [self._info(entry) for entry in self._entries.values()]
+
+    def trades(self, strategy_id: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Trades of every strategy, or of one, oldest first."""
+        with self._lock:
+            if strategy_id is not None and strategy_id not in self._entries:
+                raise UnknownStrategyError(f"No strategy with id {strategy_id}")
+            entries = [self._entries[strategy_id]] if strategy_id is not None else list(self._entries.values())
+            trades = [_trade_info(entry.id, trade) for entry in entries for trade in list(entry.strategy.trades)]
+
+        return sorted(trades, key=lambda t: t["opened_at"])
+
+    def shutdown(self) -> List[Dict[str, Any]]:
+        """Stop every running strategy, close the clients, and return the final state of all strategies."""
+        with self._lock:
+            running = [entry.id for entry in self._entries.values() if entry.status == "running"]
+
+        for strategy_id in running:
+            self.stop_strategy(strategy_id)
+
+        for client in self._clients.values():
+            close_client(client)
+        self._clients.clear()
+
+        return self.list_strategies()
+
+    def _info(self, entry: _Entry) -> Dict[str, Any]:
+        strategy = entry.strategy
+        trades = list(strategy.trades)  # The websocket thread appends to it
+        return {
+            "id": entry.id,
+            "status": entry.status,
+            "strategy_type": strategy.strat_name,
+            "exchange": strategy.exchange,
+            "symbol": strategy.contract.symbol,
+            "timeframe": strategy.tf,
+            "balance_pct": strategy.balance_pct,
+            "take_profit": strategy.take_profit,
+            "stop_loss": strategy.stop_loss,
+            "params": dict(entry.spec.get("params") or {}),
+            "started_at": _iso(entry.started_at),
+            "stopped_at": _iso(entry.stopped_at),
+            "candles": len(strategy.candles),
+            "last_close": strategy.candles[-1].close if strategy.candles else None,
+            "trade_count": len(trades),
+            "open_trades": [_trade_info(entry.id, t) for t in trades if t.status == "open"],
+        }

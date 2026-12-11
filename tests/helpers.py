@@ -48,6 +48,11 @@ class FakeClient:
         self.trade_size = trade_size
         self.orders = []
         self.subscriptions = []
+        # What BotService checks and closes; the fake is connected from the start
+        self.ws_connected = True
+        self.reconnect = True
+        self.ws = SimpleNamespace(closed=False)
+        self.ws.close = lambda: setattr(self.ws, "closed", True)
 
     def get_trade_size(self, contract, price, balance_pct):
         return self.trade_size

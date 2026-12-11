@@ -20,22 +20,14 @@ import sys
 import threading
 import time
 import tomllib
-from typing import Any, Callable, Dict, List, Tuple
+from typing import Any, Dict, List
 
-from engine.connectors.alpaca import AlpacaClient
 from engine.connectors.binance_futures import BinanceFuturesClient
-from engine.credentials import MissingCredentialsError, alpaca_paper_credentials, binance_testnet_credentials
-from engine.factory import StrategyConfigError, StrategyStartError, build_strategy, start_strategy, stop_strategy
+from engine.credentials import MissingCredentialsError, binance_testnet_credentials
+from engine.factory import StrategyConfigError, StrategyStartError
+from engine.service import EXCHANGES, BotService, ExchangeConnectError, close_client, describe
 
 DEFAULT_EXCHANGE = "Binance"
-WS_CONNECT_TIMEOUT_S = 15
-
-# Exchange name in the config -> (credentials loader, client constructor). Test and paper environments only.
-EXCHANGES: Dict[str, Tuple[Callable[[], Tuple[str, str]], Callable[[str, str], Any]]] = {
-    "Binance": (binance_testnet_credentials, lambda key, secret: BinanceFuturesClient(key, secret, testnet=True,
-                                                                                      futures=True)),
-    "Alpaca": (alpaca_paper_credentials, lambda key, secret: AlpacaClient(key, secret, paper=True)),
-}
 
 logger = logging.getLogger("cli")
 
@@ -86,54 +78,34 @@ def load_config(path: str) -> List[Dict[str, Any]]:
     return configs
 
 
-def wait_for_websocket(client: Any, timeout_s: float) -> bool:
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        if client.ws_connected:
-            return True
-        time.sleep(0.2)
-    return False
-
-
-def close_client(client: Any) -> None:
-    client.reconnect = False  # Stops the reconnect loop in _start_ws()
-    if hasattr(client, "ws"):
-        client.ws.close()
-
-
-def describe(strategy) -> str:
-    return f"{strategy.strat_name} {strategy.exchange} {strategy.contract.symbol} {strategy.tf}"
-
-
-def log_status(strategies: Dict[int, Any]) -> None:
-    for strategy in strategies.values():
-        open_trades = [t for t in strategy.trades if t.status == "open"]
-        positions = ", ".join(f"{t.side} {t.quantity} @ {t.entry_price} pnl {t.pnl:.4f}" for t in open_trades) or "none"
+def log_status(strategies: List[Dict[str, Any]]) -> None:
+    for info in strategies:
+        if info["status"] != "running":
+            continue
+        positions = ", ".join(f"{t['side']} {t['quantity']} @ {t['entry_price']} pnl {t['pnl']:.4f}"
+                              for t in info["open_trades"]) or "none"
         logger.info("Status %s: %s candles, last close %s, open positions: %s",
-                    describe(strategy), len(strategy.candles), strategy.candles[-1].close, positions)
+                    describe(info), info["candles"], info["last_close"], positions)
 
 
-def log_summary(strategies: Dict[int, Any]) -> None:
-    for strategy in strategies.values():
-        closed = [t for t in strategy.trades if t.status == "closed"]
-        still_open = [t for t in strategy.trades if t.status == "open"]
+def log_summary(strategies: List[Dict[str, Any]]) -> None:
+    for info in strategies:
+        still_open = info["open_trades"]
         logger.info("Summary %s: %s trades (%s closed, %s open)",
-                    describe(strategy), len(strategy.trades), len(closed), len(still_open))
+                    describe(info), info["trade_count"], info["trade_count"] - len(still_open), len(still_open))
         for t in still_open:
             logger.warning("Position left open on the exchange: %s %s %s @ %s",
-                           strategy.contract.symbol, t.side, t.quantity, t.entry_price)
+                           info["symbol"], t["side"], t["quantity"], t["entry_price"])
 
 
-def run_headless(args: argparse.Namespace) -> int:
+def run_headless(args: argparse.Namespace, service: BotService = None) -> int:
     try:
         configs = load_config(args.config)
-        # Only the exchanges the config uses, in the order they first appear
-        exchanges = list(dict.fromkeys(c["exchange"] for c in configs))
-        credentials = {name: EXCHANGES[name][0]() for name in exchanges}
-    except (OSError, tomllib.TOMLDecodeError, StrategyConfigError, MissingCredentialsError) as e:
+    except (OSError, tomllib.TOMLDecodeError, StrategyConfigError) as e:
         logger.error("%s", e)
         return 1
 
+    service = service or BotService()
     stop_requested = threading.Event()
 
     def request_stop(signum, frame):
@@ -143,50 +115,24 @@ def run_headless(args: argparse.Namespace) -> int:
     signal.signal(signal.SIGINT, request_stop)
     signal.signal(signal.SIGTERM, request_stop)
 
-    clients: Dict[str, Any] = {}
-    running: Dict[int, Any] = {}
-
     try:
-        for name in exchanges:
-            clients[name] = EXCHANGES[name][1](*credentials[name])
-            if not clients[name].contracts:
-                logger.error("%s returned no contracts, so no strategy can start", name)
-                return 1
-
-        # Wait before anything else: closing a websocket while it is still connecting races its thread
-        for name, client in clients.items():
-            if not wait_for_websocket(client, WS_CONNECT_TIMEOUT_S):
-                logger.error("%s websocket did not connect within %s seconds", name, WS_CONNECT_TIMEOUT_S)
-                return 1
-
-        # Validate every strategy before starting any, so a typo in the last entry doesn't leave the first ones running
-        strategies = [build_strategy(config, clients) for config in configs]
-
-        for key, strategy in enumerate(strategies):
-            start_strategy(strategy, key)
-            running[key] = strategy
-            logger.info("Started %s", describe(strategy))
-
-        logger.info("Running %s strateg%s; press Ctrl+C to stop", len(running), "y" if len(running) == 1 else "ies")
+        ids = service.start_strategies(configs)
+        logger.info("Running %s strateg%s; press Ctrl+C to stop", len(ids), "y" if len(ids) == 1 else "ies")
 
         next_status = time.monotonic() + args.status_interval
         while not stop_requested.wait(timeout=1):
             if args.status_interval > 0 and time.monotonic() >= next_status:
-                log_status(running)
+                log_status(service.list_strategies())
                 next_status = time.monotonic() + args.status_interval
 
         return 0
 
-    except (StrategyConfigError, StrategyStartError) as e:
+    except (StrategyConfigError, StrategyStartError, MissingCredentialsError, ExchangeConnectError) as e:
         logger.error("%s", e)
         return 1
 
     finally:
-        for key, strategy in list(running.items()):
-            stop_strategy(strategy.client, key)
-        log_summary(running)
-        for client in clients.values():
-            close_client(client)
+        log_summary(service.shutdown())
 
 
 def run_gui(args: argparse.Namespace) -> int:
