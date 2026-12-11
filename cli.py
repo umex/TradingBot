@@ -1,10 +1,11 @@
 """
-Command line entry point for the Binance Futures testnet bot.
+Command line entry point for the trading bot.
 
     python cli.py run config.example.toml   # headless: strategies from a TOML file
-    python cli.py gui                       # optional tkinter desktop app
+    python cli.py gui                       # optional tkinter desktop app (Binance only)
 
-Credentials come from BINANCE_TESTNET_KEY and BINANCE_TESTNET_SECRET (see
+Strategies run on the Binance Futures testnet or Alpaca paper trading, chosen
+per strategy in the config. Credentials come from the environment (see
 .env.example). In headless mode, Ctrl+C or SIGTERM (e.g. docker stop) shuts
 down cleanly.
 
@@ -19,14 +20,22 @@ import sys
 import threading
 import time
 import tomllib
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List, Tuple
 
+from engine.connectors.alpaca import AlpacaClient
 from engine.connectors.binance_futures import BinanceFuturesClient
-from engine.credentials import MissingCredentialsError, binance_testnet_credentials
+from engine.credentials import MissingCredentialsError, alpaca_paper_credentials, binance_testnet_credentials
 from engine.factory import StrategyConfigError, StrategyStartError, build_strategy, start_strategy, stop_strategy
 
-EXCHANGE = "Binance"
+DEFAULT_EXCHANGE = "Binance"
 WS_CONNECT_TIMEOUT_S = 15
+
+# Exchange name in the config -> (credentials loader, client constructor). Test and paper environments only.
+EXCHANGES: Dict[str, Tuple[Callable[[], Tuple[str, str]], Callable[[str, str], Any]]] = {
+    "Binance": (binance_testnet_credentials, lambda key, secret: BinanceFuturesClient(key, secret, testnet=True,
+                                                                                      futures=True)),
+    "Alpaca": (alpaca_paper_credentials, lambda key, secret: AlpacaClient(key, secret, paper=True)),
+}
 
 logger = logging.getLogger("cli")
 
@@ -35,7 +44,8 @@ def parse_args(argv: List[str]) -> argparse.Namespace:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("-v", "--verbose", action="store_true", help="Log at DEBUG level, including HTTP requests")
 
-    parser = argparse.ArgumentParser(description="Run trading strategies on the Binance Futures testnet.")
+    parser = argparse.ArgumentParser(description="Run trading strategies on the Binance Futures testnet or "
+                                                 "Alpaca paper trading.")
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
     run = commands.add_parser("run", parents=[common], help="Run the strategies from a TOML config file headless")
@@ -43,7 +53,8 @@ def parse_args(argv: List[str]) -> argparse.Namespace:
     run.add_argument("--status-interval", type=float, default=60,
                      help="Seconds between status lines; 0 disables them (default: 60)")
 
-    commands.add_parser("gui", parents=[common], help="Open the tkinter desktop app (not available in the Docker image)")
+    commands.add_parser("gui", parents=[common],
+                        help="Open the tkinter desktop app, Binance only (not available in the Docker image)")
 
     return parser.parse_args(argv)
 
@@ -54,7 +65,10 @@ def setup_logging(verbose: bool) -> None:
 
 
 def load_config(path: str) -> List[Dict[str, Any]]:
-    """Read the config file and return one factory config dict per [[strategies]] entry."""
+    """
+    Read the config file and return one factory config dict per [[strategies]] entry.
+    An entry without an exchange runs on Binance, as configs did before Alpaca was added.
+    """
     with open(path, "rb") as f:
         config = tomllib.load(f)
 
@@ -62,10 +76,17 @@ def load_config(path: str) -> List[Dict[str, Any]]:
     if not strategies:
         raise StrategyConfigError(f"{path} defines no [[strategies]]")
 
-    return [{**s, "exchange": EXCHANGE} for s in strategies]
+    configs = [{"exchange": DEFAULT_EXCHANGE, **s} for s in strategies]
+
+    unknown = sorted({c["exchange"] for c in configs} - EXCHANGES.keys())
+    if unknown:
+        raise StrategyConfigError(f"Unknown exchange {', '.join(map(repr, unknown))} "
+                                  f"(choose from {', '.join(EXCHANGES)})")
+
+    return configs
 
 
-def wait_for_websocket(client: BinanceFuturesClient, timeout_s: float) -> bool:
+def wait_for_websocket(client: Any, timeout_s: float) -> bool:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         if client.ws_connected:
@@ -74,14 +95,14 @@ def wait_for_websocket(client: BinanceFuturesClient, timeout_s: float) -> bool:
     return False
 
 
-def close_client(client: BinanceFuturesClient) -> None:
+def close_client(client: Any) -> None:
     client.reconnect = False  # Stops the reconnect loop in _start_ws()
     if hasattr(client, "ws"):
         client.ws.close()
 
 
 def describe(strategy) -> str:
-    return f"{strategy.strat_name} {strategy.contract.symbol} {strategy.tf}"
+    return f"{strategy.strat_name} {strategy.exchange} {strategy.contract.symbol} {strategy.tf}"
 
 
 def log_status(strategies: Dict[int, Any]) -> None:
@@ -106,7 +127,9 @@ def log_summary(strategies: Dict[int, Any]) -> None:
 def run_headless(args: argparse.Namespace) -> int:
     try:
         configs = load_config(args.config)
-        api_key, api_secret = binance_testnet_credentials()
+        # Only the exchanges the config uses, in the order they first appear
+        exchanges = list(dict.fromkeys(c["exchange"] for c in configs))
+        credentials = {name: EXCHANGES[name][0]() for name in exchanges}
     except (OSError, tomllib.TOMLDecodeError, StrategyConfigError, MissingCredentialsError) as e:
         logger.error("%s", e)
         return 1
@@ -120,17 +143,24 @@ def run_headless(args: argparse.Namespace) -> int:
     signal.signal(signal.SIGINT, request_stop)
     signal.signal(signal.SIGTERM, request_stop)
 
-    client = BinanceFuturesClient(api_key, api_secret, testnet=True, futures=True)
+    clients: Dict[str, Any] = {}
     running: Dict[int, Any] = {}
 
     try:
-        # Wait before anything else: closing the websocket while it is still connecting races its thread
-        if not wait_for_websocket(client, WS_CONNECT_TIMEOUT_S):
-            logger.error("Websocket did not connect within %s seconds", WS_CONNECT_TIMEOUT_S)
-            return 1
+        for name in exchanges:
+            clients[name] = EXCHANGES[name][1](*credentials[name])
+            if not clients[name].contracts:
+                logger.error("%s returned no contracts, so no strategy can start", name)
+                return 1
+
+        # Wait before anything else: closing a websocket while it is still connecting races its thread
+        for name, client in clients.items():
+            if not wait_for_websocket(client, WS_CONNECT_TIMEOUT_S):
+                logger.error("%s websocket did not connect within %s seconds", name, WS_CONNECT_TIMEOUT_S)
+                return 1
 
         # Validate every strategy before starting any, so a typo in the last entry doesn't leave the first ones running
-        strategies = [build_strategy(config, {EXCHANGE: client}) for config in configs]
+        strategies = [build_strategy(config, clients) for config in configs]
 
         for key, strategy in enumerate(strategies):
             start_strategy(strategy, key)
@@ -152,10 +182,11 @@ def run_headless(args: argparse.Namespace) -> int:
         return 1
 
     finally:
-        for key in list(running):
-            stop_strategy(client, key)
+        for key, strategy in list(running.items()):
+            stop_strategy(strategy.client, key)
         log_summary(running)
-        close_client(client)
+        for client in clients.values():
+            close_client(client)
 
 
 def run_gui(args: argparse.Namespace) -> int:

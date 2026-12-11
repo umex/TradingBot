@@ -1,6 +1,8 @@
 # Strategies for cli.py. Each [[strategies]] block starts one strategy on the
-# Binance Futures testnet. Run with:  python cli.py config.example.toml
+# Binance Futures testnet. Run with:  python cli.py run config.example.toml
+# For Alpaca paper trading see config.alpaca.example.toml.
 #
+# exchange       "Binance" (the default when left out) or "Alpaca"
 # strategy_type  "Technical" (RSI + MACD) or "Breakout"
 # timeframe      1m, 5m, 15m, 30m, 1h, 4h, 1d or 1w
 # balance_pct    % of the USDT wallet balance to use per trade

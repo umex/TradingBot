@@ -6,7 +6,7 @@ with its "SYMBOL_Exchange" contract string split into two keys):
 
     {
         "strategy_type": "Breakout",
-        "exchange": "Binance",
+        "exchange": "Binance",          # or "Alpaca", with symbols like "BTC/USD"
         "symbol": "BTCUSDT",
         "timeframe": "1m",
         "balance_pct": 5,
@@ -36,6 +36,12 @@ STRATEGY_PARAMS = {
 
 BASE_PARAMS = ("balance_pct", "take_profit", "stop_loss")
 
+# Websocket channels a running strategy needs, per exchange: trades build the candles, quotes give the PnL
+LIVE_CHANNELS = {
+    "Binance": ("aggTrade", "bookTicker"),
+    "Alpaca": ("trades", "quotes"),
+}
+
 
 class StrategyConfigError(ValueError):
     """The config cannot be turned into a strategy (unknown or missing values)."""
@@ -49,7 +55,8 @@ def build_strategy(config: Mapping[str, Any], clients: Mapping[str, Any]) -> Str
     """
     Validate a strategy config and return a configured, not yet running strategy.
     :param config: Strategy config dict, see the module docstring.
-    :param clients: Exchange clients by exchange name, e.g. {"Binance": BinanceFuturesClient(...)}.
+    :param clients: Exchange clients by exchange name, e.g. {"Binance": BinanceFuturesClient(...),
+        "Alpaca": AlpacaClient(...)}.
     :raises StrategyConfigError: When a value is unknown or missing.
     """
 
@@ -107,10 +114,9 @@ def start_strategy(strategy: Strategy, key: Hashable) -> None:
     # Evaluate once on the history so a broken configuration fails now rather than on the first live candle
     strategy._check_signal()
 
-    # Bitmex subscribes to all instruments when its websocket opens; Binance subscribes per symbol
-    if strategy.exchange == "Binance":
-        client.subscribe_channel([strategy.contract], "aggTrade")
-        client.subscribe_channel([strategy.contract], "bookTicker")
+    # Bitmex subscribes to all instruments when its websocket opens; the others subscribe per symbol
+    for channel in LIVE_CHANNELS.get(strategy.exchange, ()):
+        client.subscribe_channel([strategy.contract], channel)
 
     client.strategies[key] = strategy
 

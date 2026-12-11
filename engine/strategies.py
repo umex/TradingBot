@@ -117,6 +117,9 @@ class Strategy:
                 for trade in self.trades:
                     if trade.entry_id == order_id:
                         trade.entry_price = order_status.avg_price
+                        # Market orders can be acknowledged before they fill (Alpaca does this), in which case
+                        # the trade was recorded with a quantity of 0
+                        trade.quantity = order_status.executed_qty
                         break
                 return
 
@@ -130,6 +133,12 @@ class Strategy:
         :param signal_result: 1 (Long) or -1 (Short)
         :return:
         """
+
+        # Checked before the trade size request, which is a REST call and Breakout can signal on every tick
+        if signal_result == -1 and not self.contract.shortable:
+            logger.debug("Ignoring short signal on %s %s: the contract cannot be shorted", self.contract.symbol,
+                         self.tf)
+            return
 
         trade_size = self.client.get_trade_size(self.contract, self.candles[-1].close, self.balance_pct)
         if trade_size is None:

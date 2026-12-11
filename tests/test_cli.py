@@ -7,6 +7,7 @@ from engine.factory import StrategyConfigError, build_strategy
 from tests.helpers import FakeClient, make_contract
 
 EXAMPLE_CONFIG = Path(__file__).parent.parent / "config.example.toml"
+ALPACA_EXAMPLE_CONFIG = Path(__file__).parent.parent / "config.alpaca.example.toml"
 
 
 class TestLoadConfig:
@@ -29,6 +30,19 @@ params = { rsi_length = 14 }
             ("Breakout", "BTCUSDT", "Binance"), ("Technical", "ETHUSDT", "Binance")]
         assert configs[1]["params"] == {"rsi_length": 14}
 
+    def test_exchange_can_be_set_per_strategy(self, tmp_path):
+        path = tmp_path / "mixed.toml"
+        path.write_text('[[strategies]]\nsymbol = "BTCUSDT"\n\n[[strategies]]\nexchange = "Alpaca"\nsymbol = "BTC/USD"\n')
+
+        assert [c["exchange"] for c in cli.load_config(str(path))] == ["Binance", "Alpaca"]
+
+    def test_unknown_exchange_is_an_error(self, tmp_path):
+        path = tmp_path / "bad.toml"
+        path.write_text('[[strategies]]\nexchange = "Kraken"\nsymbol = "BTC/USD"\n')
+
+        with pytest.raises(StrategyConfigError, match="Unknown exchange 'Kraken' \\(choose from Binance, Alpaca\\)"):
+            cli.load_config(str(path))
+
     def test_file_without_strategies_is_an_error(self, tmp_path):
         path = tmp_path / "empty.toml"
         path.write_text("# nothing here\n")
@@ -43,6 +57,15 @@ params = { rsi_length = 14 }
         strategies = [build_strategy(c, {"Binance": client}) for c in cli.load_config(str(EXAMPLE_CONFIG))]
 
         assert [s.strat_name for s in strategies] == ["Breakout", "Technical"]
+
+    def test_alpaca_example_config_builds(self):
+        alpaca_contracts = {s: make_contract(s) for s in ("BTC/USD", "ETH/USD")}
+        client = FakeClient(contracts=alpaca_contracts)
+
+        configs = cli.load_config(str(ALPACA_EXAMPLE_CONFIG))
+        strategies = [build_strategy(c, {"Alpaca": client}) for c in configs]
+
+        assert [(s.exchange, s.contract.symbol) for s in strategies] == [("Alpaca", "BTC/USD"), ("Alpaca", "ETH/USD")]
 
 
 class TestParseArgs:

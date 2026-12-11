@@ -41,6 +41,34 @@ Credentials are read from the `BINANCE_TESTNET_KEY` and
 `BINANCE_TESTNET_SECRET` environment variables. Never use live keys with
 this code.
 
+## Alpaca paper trading
+
+`engine/connectors/alpaca.py` connects the same strategies to Alpaca's
+paper-trading API for crypto: assets, historical bars, account and
+positions, market orders, and the real-time trades and quotes stream. A
+strategy picks its exchange in the config, so one file can run strategies on
+both exchanges.
+
+```bash
+# APCA_API_KEY_ID and APCA_API_SECRET_KEY in .env (paper keys)
+set -a; source .env; set +a
+python cli.py run config.alpaca.example.toml
+```
+
+Differences from Binance that the code handles:
+
+- Crypto on Alpaca is spot only, so short signals are skipped.
+- Fees are taken from the coin received, so an exit sells at most what is
+  actually held.
+- Market orders are acknowledged before they fill; the fill price and
+  quantity are picked up by the order status check.
+- Volumes are much smaller, so the Breakout `min_volume` in
+  `config.alpaca.example.toml` is in fractions of a coin.
+- Historical bars come in pages of about a week, which the connector follows
+  until it has 1,000 candles.
+
+US equities are not connected yet.
+
 ## Tests
 
 ```bash

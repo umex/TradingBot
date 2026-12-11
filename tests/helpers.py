@@ -20,7 +20,7 @@ SHORT_SETUP = RISE + [RISE[-1] - 2]
 
 
 def make_contract(symbol="BTCUSDT"):
-    return Contract({"symbol": symbol, "baseAsset": symbol[:-4], "quoteAsset": "USDT",
+    return Contract({"symbol": symbol, "baseAsset": symbol[:-4], "quoteAsset": symbol[-4:],
                      "pricePrecision": 1, "quantityPrecision": 3}, "binance_futures")
 
 

@@ -16,7 +16,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Only the engine and the CLI; the tkinter GUI (cli.py gui) is not part of the image
 COPY engine/ engine/
-COPY cli.py config.example.toml ./
+COPY cli.py config.example.toml config.alpaca.example.toml ./
 
 RUN useradd --create-home --uid 10001 bot
 USER bot

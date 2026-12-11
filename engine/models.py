@@ -1,5 +1,6 @@
 import dateutil.parser
 import datetime
+from decimal import Decimal
 
 
 BITMEX_MULTIPLIER = 0.00000001  # Converts satoshi numbers to Bitcoin on Bitmex
@@ -26,6 +27,10 @@ class Balance:
             self.wallet_balance = info['walletBalance'] * BITMEX_MULTIPLIER
             self.unrealized_pnl = info['unrealisedPnl'] * BITMEX_MULTIPLIER
 
+        elif exchange == "alpaca":  # A position, or the account cash expressed the same way
+            self.free = float(info['qty_available'])
+            self.locked = float(info['qty']) - self.free
+
 
 class Candle:
     def __init__(self, candle_info, timeframe, exchange):
@@ -47,6 +52,14 @@ class Candle:
             self.close = candle_info['close']
             self.volume = candle_info['volume']
 
+
+        elif exchange == "alpaca":
+            self.timestamp = int(dateutil.parser.isoparse(candle_info['t']).timestamp() * 1000)
+            self.open = float(candle_info['o'])
+            self.high = float(candle_info['h'])
+            self.low = float(candle_info['l'])
+            self.close = float(candle_info['c'])
+            self.volume = float(candle_info['v'])
 
         elif exchange == "parse_trade":
             self.timestamp = candle_info['ts']
@@ -70,6 +83,11 @@ def tick_to_decimals(tick_size: float) -> int:
         return 0
 
 
+def decimal_places(number) -> int:
+    """Decimal places of a number given as a string or float, e.g. "0.000000001" -> 9, "1" -> 0."""
+    return max(0, -Decimal(str(number)).normalize().as_tuple().exponent)
+
+
 class Contract:
     def __init__(self, contract_info, exchange):
         if exchange == "binance_futures":
@@ -80,6 +98,7 @@ class Contract:
             self.quantity_decimals = contract_info['quantityPrecision']
             self.tick_size = 1 / pow(10, contract_info['pricePrecision'])
             self.lot_size = 1 / pow(10, contract_info['quantityPrecision'])
+            self.shortable = True
 
         elif exchange == "binance_spot":
             self.symbol = contract_info['symbol']
@@ -95,6 +114,7 @@ class Contract:
                 if b_filter['filterType'] == 'LOT_SIZE':
                     self.lot_size = float(b_filter['stepSize'])
                     self.quantity_decimals = tick_to_decimals(float(b_filter['stepSize']))
+            self.shortable = False
 
         elif exchange == "bitmex":
             self.symbol = contract_info['symbol']
@@ -112,6 +132,19 @@ class Contract:
 
             if self.inverse:
                 self.multiplier *= -1
+
+            self.shortable = True
+
+        elif exchange == "alpaca":
+            self.symbol = contract_info['symbol']  # e.g. BTC/USD
+            self.base_asset, self.quote_asset = self.symbol.split("/")
+            self.tick_size = float(contract_info['price_increment'])
+            self.lot_size = float(contract_info['min_trade_increment'])
+            # Count decimals from the exact strings: lot sizes go down to 1e-9, past tick_to_decimals' 8 places
+            self.price_decimals = decimal_places(contract_info['price_increment'])
+            self.quantity_decimals = decimal_places(contract_info['min_trade_increment'])
+            self.min_order_size = float(contract_info['min_order_size'])
+            self.shortable = bool(contract_info['shortable'])  # Always False for crypto
 
         self.exchange = exchange
 
@@ -133,6 +166,12 @@ class OrderStatus:
             self.status = order_info['ordStatus'].lower()
             self.avg_price = order_info['avgPx']
             self.executed_qty = order_info['cumQty']
+        elif exchange == "alpaca":
+            self.order_id = order_info['id']
+            self.status = order_info['status'].lower()  # e.g. pending_new, accepted, partially_filled, filled
+            avg_price = order_info.get('filled_avg_price')
+            self.avg_price = float(avg_price) if avg_price is not None else None
+            self.executed_qty = float(order_info.get('filled_qty') or 0)
 
 
 class Trade:
