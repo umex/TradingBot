@@ -69,6 +69,10 @@ Differences from Binance that the code handles:
 
 US equities are not connected yet.
 
+[docs/first-alpaca-run.md](docs/first-alpaca-run.md) reports the first run
+on a paper account: what worked, the two problems it found, one trade from
+start to finish, and the limits that are still there.
+
 ## Tests
 
 ```bash
