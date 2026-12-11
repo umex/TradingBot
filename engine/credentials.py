@@ -22,11 +22,25 @@ def binance_testnet_credentials() -> Tuple[str, str]:
 
 
 def alpaca_paper_credentials() -> Tuple[str, str]:
-    """Return the Alpaca paper-trading (key id, secret key) pair from the environment."""
+    """
+    Return the Alpaca paper-trading (key id, secret key) pair from the environment.
+
+    ALPACA_API_KEY / ALPACA_SECRET_KEY are the names Alpaca's CLI and MCP server use. APCA_API_KEY_ID /
+    APCA_API_SECRET_KEY (Alpaca's SDKs) are read only when neither of the first two is set, so a key from one
+    pair is never matched with a secret from the other.
+    """
+    key = os.environ.get("ALPACA_API_KEY")
+    secret = os.environ.get("ALPACA_SECRET_KEY")
+
+    if key or secret:
+        if not key or not secret:
+            raise MissingCredentialsError("ALPACA_API_KEY and ALPACA_SECRET_KEY must both be set (see .env.example)")
+        return key, secret
+
     key = os.environ.get("APCA_API_KEY_ID")
     secret = os.environ.get("APCA_API_SECRET_KEY")
 
     if not key or not secret:
-        raise MissingCredentialsError("APCA_API_KEY_ID and APCA_API_SECRET_KEY must be set (see .env.example)")
+        raise MissingCredentialsError("ALPACA_API_KEY and ALPACA_SECRET_KEY must be set (see .env.example)")
 
     return key, secret

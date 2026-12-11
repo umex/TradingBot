@@ -78,7 +78,7 @@ class AlpacaClient:
 
         if not self.contracts:
             # The assets request needs valid keys, so an empty list almost always means they were rejected
-            logger.error("Alpaca returned no crypto contracts; check APCA_API_KEY_ID and APCA_API_SECRET_KEY")
+            logger.error("Alpaca returned no crypto contracts; check ALPACA_API_KEY and ALPACA_SECRET_KEY")
         else:
             logger.info("Alpaca client connected (%s, %s crypto contracts)", "paper" if paper else "LIVE",
                         len(self.contracts))

@@ -1,6 +1,6 @@
 # Strategies for cli.py on Alpaca paper trading (crypto). Run with:
 #   python cli.py run config.alpaca.example.toml
-# Needs APCA_API_KEY_ID and APCA_API_SECRET_KEY (see .env.example).
+# Needs ALPACA_API_KEY and ALPACA_SECRET_KEY (see .env.example).
 #
 # exchange       "Alpaca" here; "Binance" strategies can sit in the same file
 # symbol         Alpaca crypto pair with a slash, e.g. "BTC/USD", "ETH/USD"

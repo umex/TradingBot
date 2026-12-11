@@ -50,10 +50,14 @@ strategy picks its exchange in the config, so one file can run strategies on
 both exchanges.
 
 ```bash
-# APCA_API_KEY_ID and APCA_API_SECRET_KEY in .env (paper keys)
+# ALPACA_API_KEY and ALPACA_SECRET_KEY in .env (paper keys)
 set -a; source .env; set +a
 python cli.py run config.alpaca.example.toml
 ```
+
+The variable names are the ones Alpaca's CLI and MCP server use, so one
+`.env` serves all three. The SDK names `APCA_API_KEY_ID` and
+`APCA_API_SECRET_KEY` still work when the new ones are not set.
 
 Differences from Binance that the code handles:
 
