@@ -169,6 +169,8 @@ class TestRest:
         ("10000", 5, 0.01),             # $500 at $50,000
         ("10000", 1, 0.002),            # $100
         ("1", 1, None),                 # $0.01 buys 2e-7 BTC, under the 0.0001 minimum
+        ("900", 1, None),               # $9 buys 0.00018 BTC: above the minimum size but under the $10 minimum
+        ("1000", 1, 0.0002),            # $10 is accepted
     ])
     def test_trade_size(self, client, http, buying_power, pct, expected):
         http.routes[("GET", TRADING + "/v2/account")] = (200, {"non_marginable_buying_power": buying_power})

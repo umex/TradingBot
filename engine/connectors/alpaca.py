@@ -43,6 +43,9 @@ HISTORY_CANDLES = 1000  # Same history length the Binance connector loads
 # Intraday pages hold about one week of bars; 4h is the worst case (43 per page, ~24 pages for 1000)
 MAX_HISTORY_PAGES = 30
 REQUEST_TIMEOUT_S = 10
+# Alpaca rejects crypto buys under $10 ("cost basis must be >= minimal amount of order 10"), whatever the asset's
+# min_order_size says. Sells of any size are accepted, so a position can always be closed.
+MIN_ORDER_NOTIONAL_USD = 10
 
 # Stream channel names, as used by subscribe_channel() and engine.factory
 CHANNELS = ("trades", "quotes")
@@ -215,6 +218,11 @@ class AlpacaClient:
         if trade_size < contract.min_order_size:
             logger.warning("Alpaca %s trade size %s is below the minimum order size %s", contract.symbol, trade_size,
                            contract.min_order_size)
+            return None
+
+        if trade_size * price < MIN_ORDER_NOTIONAL_USD:
+            logger.warning("Alpaca %s order of %s %s is worth less than the $%s minimum", contract.symbol, trade_size,
+                           contract.base_asset, MIN_ORDER_NOTIONAL_USD)
             return None
 
         logger.info("Alpaca buying power = %s, trade size = %s %s", buying_power, trade_size, contract.base_asset)
