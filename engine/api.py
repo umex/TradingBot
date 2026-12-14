@@ -1,7 +1,7 @@
 """
 Local JSON API over BotService, so other programs can manage the strategies
-of a running daemon (`cli.py daemon`): the command-line client next, and an
-MCP server later.
+of a running daemon (`cli.py daemon`): the command-line client (`cli.py
+strategy|position|trade`, through engine/api_client.py), and an MCP server later.
 
 It listens on 127.0.0.1 by default. Every endpoint except /v1/health needs
 the header `Authorization: Bearer <token>`. The token keeps out anything

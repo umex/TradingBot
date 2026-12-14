@@ -90,17 +90,32 @@ to be set up: on first start the daemon writes a random token to
 `~/.config/tradingbot/api-token`, readable only by you, and clients on the
 same machine read it from there. `TRADINGBOT_API_TOKEN` overrides the file.
 
+The `strategy`, `position` and `trade` commands are the client. Like
+Alpaca's own CLI, they print JSON on stdout, print errors as JSON on stderr,
+and exit with 0 on success, 1 on an error and 2 on an authentication
+problem. `--dry-run` prints the request a command would send without
+sending it.
+
 ```bash
 set -a; source .env; set +a
 python cli.py daemon &
 
+python cli.py strategy types
+python cli.py strategy start --exchange Alpaca --type Breakout --symbol BTC/USD \
+    --timeframe 1m --balance-pct 5 --take-profit 2 --stop-loss 1 --param min_volume=0.003
+python cli.py strategy list
+python cli.py position list --exchange Alpaca
+python cli.py trade list --strategy-id 1
+python cli.py strategy stop 1 --close-position
+python cli.py position close --exchange Alpaca --symbol BTC/USD
+```
+
+`TRADINGBOT_API_URL` (or `--url`) points the commands at a daemon on another
+port. Any other program can call the API directly:
+
+```bash
 H="Authorization: Bearer $(cat ~/.config/tradingbot/api-token)"
-curl -H "$H" localhost:8787/v1/strategy-types
-curl -H "$H" localhost:8787/v1/strategies -d '{"exchange": "Alpaca", "strategy_type": "Breakout",
-  "symbol": "BTC/USD", "timeframe": "1m", "balance_pct": 5, "take_profit": 2, "stop_loss": 1,
-  "params": {"min_volume": 0.003}}'
-curl -H "$H" localhost:8787/v1/positions?exchange=Alpaca
-curl -H "$H" -X DELETE "localhost:8787/v1/strategies/1?close_position=true"
+curl -H "$H" localhost:8787/v1/strategies
 ```
 
 The endpoints and error codes are listed at the top of
@@ -120,7 +135,8 @@ and pull request, and builds the Docker image.
 The tests run offline against a fake exchange client. They cover the
 indicators (RSI against hand-computed values, MACD against a written-out
 EMA), both signal functions, candle building from the trade stream,
-take-profit and stop-loss exits, the strategy factory, and the CLI config.
+take-profit and stop-loss exits, the strategy factory, the strategy service,
+the local API (served for real on a random port) and the CLI commands.
 
 ## Running headless
 

@@ -91,11 +91,11 @@ class TestParseArgs:
         assert (args.command, args.config, args.host, args.port) == ("daemon", "bot.toml", "127.0.0.1", 9000)
 
     @pytest.mark.parametrize("argv", [[], ["run"], ["trade"]])
-    def test_usage_errors_exit_2(self, argv):
+    def test_usage_errors_exit_1(self, argv):
         with pytest.raises(SystemExit) as exc:
             cli.parse_args(argv)
 
-        assert exc.value.code == 2
+        assert exc.value.code == 1  # 2 is kept for authentication problems
 
 
 class TestDaemon:

@@ -5,41 +5,88 @@ Command line entry point for the trading bot.
     python cli.py daemon [--config FILE]    # headless, plus a local JSON API to manage strategies
     python cli.py gui                       # optional tkinter desktop app (Binance only)
 
+    python cli.py strategy start|list|stop|types   # manage a running daemon's strategies
+    python cli.py position list|close              # positions on the exchange
+    python cli.py trade list                       # trades the strategies made
+
 Strategies run on the Binance Futures testnet or Alpaca paper trading, chosen
 per strategy in the config. Credentials come from the environment (see
 .env.example). In headless mode, Ctrl+C or SIGTERM (e.g. docker stop) shuts
 down cleanly.
+
+The strategy, position and trade commands talk to the daemon's API and
+follow the conventions of Alpaca's own CLI: JSON on stdout, errors as JSON on
+stderr, exit code 0 ok, 1 error, 2 authentication problem, and --dry-run on
+the commands that change something.
 
 The GUI is imported only by the gui command, so the headless runner and the
 Docker image work without tkinter.
 """
 
 import argparse
+import json
 import logging
 import signal
 import sys
 import threading
 import time
 import tomllib
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlencode
 
 from engine.connectors.binance_futures import BinanceFuturesClient
 from engine.credentials import MissingCredentialsError, binance_testnet_credentials
 from engine.api import DEFAULT_HOST, DEFAULT_PORT, ApiServer, resolve_token
-from engine.factory import StrategyConfigError, StrategyStartError
+from engine.api_client import ApiClient, ApiClientError, default_url
+from engine.factory import STRATEGY_PARAMS, StrategyConfigError, StrategyStartError
 from engine.service import EXCHANGES, BotService, ExchangeConnectError, close_client, describe
+from engine.strategies import TF_EQUIV
 
 DEFAULT_EXCHANGE = "Binance"
+
+# Exit codes, as Alpaca's CLI uses them
+EXIT_OK, EXIT_ERROR, EXIT_AUTH = 0, 1, 2
+
+# Request = (method, path, JSON body or None, query parameters)
+Request = Tuple[str, str, Optional[Dict[str, Any]], Dict[str, Any]]
 
 logger = logging.getLogger("cli")
 
 
+class _Parser(argparse.ArgumentParser):
+    """Usage errors exit with 1 instead of argparse's 2, which this CLI keeps for authentication problems."""
+
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(EXIT_ERROR, f"{self.prog}: error: {message}\n")
+
+
+def key_value(text: str) -> Tuple[str, Any]:
+    """--param key=value, with numbers sent as numbers."""
+    key, sep, value = text.partition("=")
+    if not sep or not key:
+        raise argparse.ArgumentTypeError(f"expected key=value, got {text!r}")
+    for convert in (int, float):
+        try:
+            return key, convert(value)
+        except ValueError:
+            pass
+    return key, value
+
+
 def parse_args(argv: List[str]) -> argparse.Namespace:
-    common = argparse.ArgumentParser(add_help=False)
+    common = _Parser(add_help=False)
     common.add_argument("-v", "--verbose", action="store_true", help="Log at DEBUG level, including HTTP requests")
 
-    parser = argparse.ArgumentParser(description="Run trading strategies on the Binance Futures testnet or "
-                                                 "Alpaca paper trading.")
+    # Shared by the commands that talk to a running daemon
+    client = _Parser(add_help=False, parents=[common])
+    client.add_argument("--url", default=default_url(),
+                        help="The daemon's API (default: $TRADINGBOT_API_URL or %(default)s)")
+    dry_run = _Parser(add_help=False)
+    dry_run.add_argument("--dry-run", action="store_true",
+                         help="Print the request that would be sent and exit, without contacting the daemon")
+
+    parser = _Parser(description="Run trading strategies on the Binance Futures testnet or Alpaca paper trading.")
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
     run = commands.add_parser("run", parents=[common], help="Run the strategies from a TOML config file headless")
@@ -59,11 +106,80 @@ def parse_args(argv: List[str]) -> argparse.Namespace:
     commands.add_parser("gui", parents=[common],
                         help="Open the tkinter desktop app, Binance only (not available in the Docker image)")
 
+    add_client_commands(commands, client, dry_run)
+
     return parser.parse_args(argv)
 
 
-def setup_logging(verbose: bool) -> None:
-    logging.basicConfig(level=logging.DEBUG if verbose else logging.INFO, stream=sys.stdout,
+def add_client_commands(commands, client: argparse.ArgumentParser, dry_run: argparse.ArgumentParser) -> None:
+    """strategy, position and trade: each verb sets `request`, which turns the parsed flags into an API request."""
+
+    strategy = commands.add_parser("strategy", help="Start, list and stop strategies in a running daemon")
+    verbs = strategy.add_subparsers(dest="verb", required=True, metavar="VERB")
+
+    start = verbs.add_parser("start", parents=[client, dry_run], help="Start a strategy",
+                             epilog="example: strategy start --exchange Alpaca --type Breakout --symbol BTC/USD "
+                                    "--timeframe 1m --balance-pct 1 --take-profit 2 --stop-loss 1 "
+                                    "--param min_volume=0.5")
+    start.add_argument("--exchange", required=True, choices=list(EXCHANGES))
+    start.add_argument("--type", required=True, choices=list(STRATEGY_PARAMS), help="Strategy type")
+    start.add_argument("--symbol", required=True, help="e.g. BTC/USD on Alpaca, BTCUSDT on Binance")
+    start.add_argument("--timeframe", required=True, choices=list(TF_EQUIV))
+    start.add_argument("--balance-pct", required=True, type=float, help="%% of the balance to use per trade")
+    start.add_argument("--take-profit", required=True, type=float, help="%% move in your favour that closes it")
+    start.add_argument("--stop-loss", required=True, type=float, help="%% move against you that closes it")
+    start.add_argument("--param", action="append", default=[], type=key_value, metavar="KEY=VALUE",
+                       help="A strategy parameter, repeat for each (see: strategy types)")
+    start.set_defaults(request=lambda a: ("POST", "/v1/strategies", strategy_spec(a), {}))
+
+    listing = verbs.add_parser("list", parents=[client], help="List the strategies and their open trades")
+    listing.set_defaults(request=lambda a: ("GET", "/v1/strategies", None, {}))
+
+    stop = verbs.add_parser("stop", parents=[client, dry_run], help="Stop a strategy")
+    stop.add_argument("id", type=int, help="Strategy id, from strategy list")
+    stop.add_argument("--close-position", action="store_true",
+                      help="Also exit the strategy's open trades with a market order")
+    stop.set_defaults(request=lambda a: ("DELETE", f"/v1/strategies/{a.id}", None,
+                                         {"close_position": "true"} if a.close_position else {}))
+
+    types = verbs.add_parser("types", parents=[client],
+                             help="Show the exchanges, timeframes and strategy types with their parameters")
+    types.set_defaults(request=lambda a: ("GET", "/v1/strategy-types", None, {}))
+
+    position = commands.add_parser("position", help="List and close positions on the exchange")
+    verbs = position.add_subparsers(dest="verb", required=True, metavar="VERB")
+
+    listing = verbs.add_parser("list", parents=[client],
+                               help="List open positions and the strategies holding them")
+    listing.add_argument("--exchange", choices=list(EXCHANGES),
+                         help="Ask this exchange (default: every exchange a strategy is connected to)")
+    listing.set_defaults(request=lambda a: ("GET", "/v1/positions", None,
+                                            {"exchange": a.exchange} if a.exchange else {}))
+
+    close = verbs.add_parser("close", parents=[client, dry_run],
+                             help="Close a whole position with a market order")
+    close.add_argument("--exchange", required=True, choices=list(EXCHANGES))
+    close.add_argument("--symbol", required=True)
+    close.set_defaults(request=lambda a: ("POST", "/v1/positions/close",
+                                          {"exchange": a.exchange, "symbol": a.symbol}, {}))
+
+    trade = commands.add_parser("trade", help="List the trades the strategies made")
+    verbs = trade.add_subparsers(dest="verb", required=True, metavar="VERB")
+
+    listing = verbs.add_parser("list", parents=[client], help="List trades, oldest first")
+    listing.add_argument("--strategy-id", type=int, help="Only this strategy's trades")
+    listing.set_defaults(request=lambda a: ("GET", "/v1/trades", None,
+                                            {"strategy_id": a.strategy_id} if a.strategy_id is not None else {}))
+
+
+def strategy_spec(args: argparse.Namespace) -> Dict[str, Any]:
+    return {"exchange": args.exchange, "strategy_type": args.type, "symbol": args.symbol,
+            "timeframe": args.timeframe, "balance_pct": args.balance_pct, "take_profit": args.take_profit,
+            "stop_loss": args.stop_loss, "params": dict(args.param)}
+
+
+def setup_logging(verbose: bool, stream=sys.stdout) -> None:
+    logging.basicConfig(level=logging.DEBUG if verbose else logging.INFO, stream=stream,
                         format="%(asctime)s %(levelname)s :: %(message)s")
 
 
@@ -219,10 +335,37 @@ def run_gui(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_client(args: argparse.Namespace, client: Optional[ApiClient] = None) -> int:
+    """Send the command's request to the daemon and print the JSON answer, or the error as JSON on stderr."""
+    method, path, body, query = args.request(args)
+    client = client or ApiClient(args.url)
+
+    if getattr(args, "dry_run", False):
+        url = client.url + path + (f"?{urlencode(query)}" if query else "")
+        print_json({"dry_run": True, "method": method, "url": url, "body": body})
+        return EXIT_OK
+
+    try:
+        print_json(client.request(method, path, body, query))
+    except ApiClientError as e:
+        print_json(e.to_json(), sys.stderr)
+        return EXIT_AUTH if e.is_auth_error else EXIT_ERROR
+    return EXIT_OK
+
+
+def print_json(data: Any, stream=None) -> None:
+    print(json.dumps(data, indent=2), file=stream or sys.stdout)
+
+
 def main(argv: List[str]) -> int:
     args = parse_args(argv)
-    setup_logging(args.verbose)
 
+    if args.command in ("strategy", "position", "trade"):
+        # stdout carries the JSON answer, so log messages (e.g. a token file warning) go to stderr
+        setup_logging(args.verbose, stream=sys.stderr)
+        return run_client(args)
+
+    setup_logging(args.verbose)
     if args.command == "gui":
         return run_gui(args)
     if args.command == "daemon":
