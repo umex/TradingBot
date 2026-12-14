@@ -24,7 +24,7 @@ import dateutil.parser
 import requests
 import websocket
 
-from engine.models import Balance, Candle, Contract, OrderStatus
+from engine.models import Balance, Candle, Contract, OrderStatus, Position
 
 logger = logging.getLogger()
 
@@ -176,6 +176,27 @@ class AlpacaClient:
                 balances[base_assets[position["symbol"]]] = Balance(position, self.platform)
 
         return balances
+
+    def get_positions(self) -> typing.Optional[typing.List[Position]]:
+        """Every open position on the account, or None if the request failed. Crypto positions get the contract
+        symbol (BTC/USD); anything else (e.g. stocks bought outside this bot) keeps Alpaca's symbol."""
+
+        positions = self._make_request("GET", self._trading_url + "/v2/positions")
+        if positions is None:
+            return None
+
+        symbols = {c.symbol.replace("/", ""): c.symbol for c in self.contracts.values()}
+        return [Position(p, self.platform, symbols.get(p["symbol"])) for p in positions]
+
+    def close_position(self, contract: Contract, position: Position) -> typing.Optional[OrderStatus]:
+        """
+        Close the whole position in the contract with a market order. Alpaca sells the quantity actually held,
+        so the fee taken in coin on the way in doesn't leave dust or make the order too large.
+        """
+
+        # The position endpoints use the symbol without the slash
+        order = self._make_request("DELETE", self._trading_url + f"/v2/positions/{contract.symbol.replace('/', '')}")
+        return OrderStatus(order, self.platform) if order else None
 
     def place_order(self, contract: Contract, order_type: str, quantity: float, side: str, price=None,
                     timeInForce=None) -> typing.Optional[OrderStatus]:

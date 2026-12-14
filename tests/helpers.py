@@ -53,6 +53,17 @@ class FakeClient:
         self.reconnect = True
         self.ws = SimpleNamespace(closed=False)
         self.ws.close = lambda: setattr(self.ws, "closed", True)
+        self.positions = []  # engine.models.Position objects, as the exchange would report them
+        self.closed_positions = []
+
+    def get_positions(self):
+        return list(self.positions)
+
+    def close_position(self, contract, position):
+        self.closed_positions.append(contract.symbol)
+        self.positions = [p for p in self.positions if p.symbol != contract.symbol]
+        return SimpleNamespace(order_id="close-1", status="filled", avg_price=self.fill_price,
+                               executed_qty=position.quantity)
 
     def get_trade_size(self, contract, price, balance_pct):
         return self.trade_size

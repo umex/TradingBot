@@ -165,6 +165,33 @@ class TestRest:
         assert sorted(balances) == ["BTC", "USD"]
         assert (balances["USD"].free, balances["BTC"].free, balances["BTC"].locked) == (95000.5, 0.0995, 0)
 
+    def test_positions_use_contract_symbols(self, client, http):
+        http.routes[("GET", TRADING + "/v2/positions")] = (200, [
+            {"symbol": "BTCUSD", "side": "long", "qty": "0.107187356", "avg_entry_price": "46545.7",
+             "current_price": "46456.4", "unrealized_pl": "-9.57"},
+            {"symbol": "AAPL", "side": "long", "qty": "3", "avg_entry_price": "190", "current_price": "191",
+             "unrealized_pl": "3"},  # Not a crypto contract: listed with Alpaca's symbol
+        ])
+
+        btc, aapl = client.get_positions()
+
+        assert (btc.symbol, btc.side, btc.quantity, btc.entry_price, btc.market_price, btc.unrealized_pnl) == \
+            ("BTC/USD", "long", 0.107187356, 46545.7, 46456.4, -9.57)
+        assert aapl.symbol == "AAPL"
+
+    def test_positions_none_on_error(self, client):
+        assert client.get_positions() is None
+
+    def test_close_position_uses_the_symbol_without_slash(self, client, http):
+        http.routes[("DELETE", TRADING + "/v2/positions/BTCUSD")] = (200, order(status="pending_new"))
+
+        status = client.close_position(client.contracts["BTC/USD"], None)
+
+        assert (status.order_id, status.status) == ("61e69015-8549-4bfd-b9c3-01e75843f47d", "pending_new")
+
+    def test_close_position_none_when_rejected(self, client):
+        assert client.close_position(client.contracts["BTC/USD"], None) is None
+
     @pytest.mark.parametrize("buying_power, pct, expected", [
         ("10000", 5, 0.01),             # $500 at $50,000
         ("10000", 1, 0.002),            # $100

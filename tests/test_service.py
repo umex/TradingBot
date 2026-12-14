@@ -3,7 +3,9 @@ import pytest
 import cli
 from engine.credentials import MissingCredentialsError
 from engine.factory import StrategyConfigError, StrategyStartError
-from engine.service import BotService, ExchangeConnectError, UnknownStrategyError
+from engine.models import Position
+from engine.service import (BotService, ExchangeConnectError, ExchangeRequestError, PositionNotFoundError,
+                            UnknownStrategyError)
 from tests.helpers import FakeClient, make_candles, make_contract
 
 HISTORY = make_candles([100.0] * 30)
@@ -178,6 +180,89 @@ class TestStop:
         client = exchanges["Fake"].clients[0]
         assert [info["status"] for info in final] == ["stopped", "stopped"]
         assert client.strategies == {} and client.ws.closed and client.reconnect is False
+
+
+def btc_position(side="long", quantity=0.5):
+    return Position({"symbol": "BTCUSDT", "side": side, "qty": str(quantity), "avg_entry_price": "100",
+                     "current_price": "101", "unrealized_pl": "0.5"}, "alpaca")
+
+
+class TestPositions:
+    def test_list_joins_positions_with_the_strategies_holding_them(self):
+        service, exchanges = make_service()
+        holder = service.start_strategy(spec())
+        service.start_strategy(spec(timeframe="5m"))  # Same symbol, no open trade
+        client = exchanges["Fake"].clients[0]
+        client.strategies[holder]._open_position(1)
+        client.positions = [btc_position()]
+
+        [position] = service.list_positions()
+
+        assert position == {"exchange": "Fake", "symbol": "BTCUSDT", "side": "long", "quantity": 0.5,
+                            "entry_price": 100.0, "market_price": 101.0, "unrealized_pnl": 0.5,
+                            "strategy_ids": [holder]}
+
+    def test_list_without_an_exchange_only_asks_connected_ones(self):
+        service, exchanges = make_service()
+
+        assert service.list_positions() == []
+        assert exchanges["Fake"].clients == []
+
+    def test_naming_an_exchange_connects_to_it(self):
+        service, exchanges = make_service()
+
+        assert service.list_positions("Fake") == []
+        assert len(exchanges["Fake"].clients) == 1
+
+    def test_list_fails_when_the_exchange_does_not_answer(self):
+        service, exchanges = make_service()
+        service.connect(["Fake"])
+        exchanges["Fake"].clients[0].get_positions = lambda: None
+
+        with pytest.raises(ExchangeRequestError):
+            service.list_positions()
+
+    def test_close_marks_the_strategy_trades_closed(self):
+        service, exchanges = make_service()
+        strategy_id = service.start_strategy(spec())
+        client = exchanges["Fake"].clients[0]
+        strategy = client.strategies[strategy_id]
+        strategy._open_position(1)
+        client.positions = [btc_position()]
+
+        result = service.close_position("Fake", "BTCUSDT")
+
+        assert client.closed_positions == ["BTCUSDT"]
+        assert (result["side"], result["quantity"], result["strategy_ids"]) == ("long", 0.5, [strategy_id])
+        assert (result["order_id"], result["order_status"]) == ("close-1", "filled")
+        assert [t["status"] for t in service.trades()] == ["closed"]
+        assert strategy.ongoing_position is False
+        assert service.list_strategies()[0]["status"] == "running"  # The strategy itself keeps running
+
+    def test_close_without_a_position(self):
+        service, _ = make_service()
+
+        with pytest.raises(PositionNotFoundError, match="No open position in BTCUSDT on Fake"):
+            service.close_position("Fake", "BTCUSDT")
+
+    def test_close_unknown_symbol(self):
+        service, _ = make_service()
+
+        with pytest.raises(StrategyConfigError, match="Unknown symbol"):
+            service.close_position("Fake", "DOGEUSDT")
+
+    def test_close_rejected_leaves_trades_open(self):
+        service, exchanges = make_service()
+        strategy_id = service.start_strategy(spec())
+        client = exchanges["Fake"].clients[0]
+        client.strategies[strategy_id]._open_position(1)
+        client.positions = [btc_position()]
+        client.close_position = lambda contract, position: None
+
+        with pytest.raises(ExchangeRequestError, match="rejected"):
+            service.close_position("Fake", "BTCUSDT")
+
+        assert [t["status"] for t in service.trades()] == ["open"]
 
 
 class TestRunHeadless:

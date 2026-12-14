@@ -11,7 +11,8 @@ Everything the service returns is plain data (dicts, lists, numbers and
 strings) that can go straight into JSON.
 
 Stopping a strategy does not close its position. Positions belong to the
-exchange and stay open there.
+exchange and stay open there; list_positions() shows them and
+close_position() closes one.
 """
 
 import itertools
@@ -26,7 +27,7 @@ from engine.connectors.alpaca import AlpacaClient
 from engine.connectors.binance_futures import BinanceFuturesClient
 from engine.credentials import alpaca_paper_credentials, binance_testnet_credentials
 from engine.factory import StrategyConfigError, build_strategy, start_strategy, stop_strategy
-from engine.models import Trade
+from engine.models import Position, Trade
 from engine.strategies import Strategy
 
 logger = logging.getLogger("service")
@@ -50,6 +51,14 @@ class ExchangeConnectError(RuntimeError):
 
 class UnknownStrategyError(LookupError):
     """No running strategy has the given id."""
+
+
+class PositionNotFoundError(LookupError):
+    """The exchange has no open position in the symbol."""
+
+
+class ExchangeRequestError(RuntimeError):
+    """The exchange did not answer a request or rejected it (the log has its reply)."""
 
 
 def wait_for_websocket(client: Any, timeout_s: float) -> bool:
@@ -202,6 +211,63 @@ class BotService:
 
         return sorted(trades, key=lambda t: t["opened_at"])
 
+    def list_positions(self, exchange: Optional[str] = None) -> List[Dict[str, Any]]:
+        """
+        Open positions as the exchanges report them, each with the ids of the strategies that hold an open trade
+        in it. Without an exchange, asks every connected exchange; naming one connects to it if needed.
+        """
+        if exchange is not None:
+            with self._start_lock:
+                self.connect([exchange])
+        names = [exchange] if exchange is not None else list(self._clients)
+
+        result = []
+        for name in names:
+            positions = self._clients[name].get_positions()
+            if positions is None:
+                raise ExchangeRequestError(f"{name} did not return its positions")
+            result.extend(self._position_info(name, position) for position in positions)
+        return result
+
+    def close_position(self, exchange: str, symbol: str) -> Dict[str, Any]:
+        """
+        Close the whole position in a symbol with a market order, and mark the open trades of the strategies on
+        that symbol as closed so they don't try to exit it again. Those strategies keep running and can open a
+        new trade on their next signal.
+        :raises PositionNotFoundError: There is no open position in the symbol.
+        :raises ExchangeRequestError: The exchange did not return its positions or rejected the order.
+        """
+        with self._start_lock:
+            self.connect([exchange])
+        client = self._clients[exchange]
+
+        contract = client.contracts.get(symbol)
+        if contract is None:
+            raise StrategyConfigError(f"Unknown symbol {symbol!r} on {exchange}")
+
+        positions = client.get_positions()
+        if positions is None:
+            raise ExchangeRequestError(f"{exchange} did not return its positions")
+        position = next((p for p in positions if p.symbol == symbol), None)
+        if position is None:
+            raise PositionNotFoundError(f"No open position in {symbol} on {exchange}")
+
+        order = client.close_position(contract, position)
+        if order is None:
+            raise ExchangeRequestError(f"{exchange} rejected the order closing {symbol}")
+
+        info = self._position_info(exchange, position)
+        with self._lock:
+            for entry in self._holders(exchange, symbol):
+                for trade in entry.strategy.trades:
+                    if trade.status == "open" and trade.contract.symbol == symbol:
+                        trade.status = "closed"
+                entry.strategy.ongoing_position = False
+
+        logger.info("Closed %s %s %s on %s (order %s, %s)", position.side, position.quantity, symbol, exchange,
+                    order.order_id, order.status)
+        return {**info, "order_id": order.order_id, "order_status": order.status}
+
     def shutdown(self) -> List[Dict[str, Any]]:
         """Stop every running strategy, close the clients, and return the final state of all strategies."""
         with self._lock:
@@ -215,6 +281,20 @@ class BotService:
         self._clients.clear()
 
         return self.list_strategies()
+
+    def _holders(self, exchange: str, symbol: str) -> List[_Entry]:
+        """Strategies with an open trade in the symbol on the exchange."""
+        return [entry for entry in self._entries.values()
+                if entry.strategy.exchange == exchange and entry.strategy.contract.symbol == symbol
+                and any(t.status == "open" for t in list(entry.strategy.trades))]
+
+    def _position_info(self, exchange: str, position: Position) -> Dict[str, Any]:
+        with self._lock:
+            strategy_ids = [entry.id for entry in self._holders(exchange, position.symbol)]
+        return {"exchange": exchange, "symbol": position.symbol, "side": position.side,
+                "quantity": position.quantity, "entry_price": position.entry_price,
+                "market_price": position.market_price, "unrealized_pnl": position.unrealized_pnl,
+                "strategy_ids": strategy_ids}
 
     def _info(self, entry: _Entry) -> Dict[str, Any]:
         strategy = entry.strategy

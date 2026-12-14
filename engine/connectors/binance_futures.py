@@ -7,6 +7,7 @@ import websocket
 import threading
 import json
 import typing
+from decimal import Decimal
 
 from engine.models import *
 
@@ -206,6 +207,36 @@ class BinanceFuturesClient:
             order_status = OrderStatus(order_status)
 
         return order_status
+
+    def get_positions(self) -> typing.Optional[typing.List[Position]]:
+        """Open futures positions (one-way mode), or None if the request failed."""
+
+        data = dict()
+        data['timestamp'] = int(time.time() * 1000)
+        data['signature'] = self._generate_signature(data)
+
+        positions = self._make_request("GET", "/fapi/v3/positionRisk", data)
+        if positions is None:
+            return None
+
+        # v3 also lists symbols that only have open orders, with a position amount of 0
+        return [Position(p, self.platform) for p in positions if float(p['positionAmt']) != 0]
+
+    def close_position(self, contract: Contract, position: Position) -> typing.Optional[OrderStatus]:
+        """Close the position with a reduce-only market order, so it can never open one in the other direction."""
+
+        data = dict()
+        data['symbol'] = contract.symbol
+        data['side'] = "SELL" if position.side == "long" else "BUY"
+        data['type'] = "MARKET"
+        # The amount exactly as the exchange reported it: rounding to the lot size could leave a remainder open
+        data['quantity'] = format(Decimal(str(position.quantity)), 'f')
+        data['reduceOnly'] = "true"
+        data['timestamp'] = int(time.time() * 1000)
+        data['signature'] = self._generate_signature(data)
+
+        order_status = self._make_request("POST", "/fapi/v1/order", data)
+        return OrderStatus(order_status, self.platform) if order_status is not None else None
 
     def get_order_status(self, contract: Contract, order_id: int) -> typing.Dict[str, OrderStatus]:
         data = dict()

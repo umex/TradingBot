@@ -185,3 +185,31 @@ class Trade:
         self.pnl: float = trade_info['pnl']
         self.quantity = trade_info['quantity']
         self.entry_id = trade_info['entry_id']
+
+class Position:
+    """An open position as the exchange reports it (not as a strategy remembers it)."""
+
+    def __init__(self, position_info, exchange, symbol=None):
+        """
+        :param symbol: The contract symbol when it differs from the exchange's position symbol (Alpaca reports
+            crypto positions as BTCUSD for the BTC/USD contract).
+        """
+        if exchange == "binance_futures":  # /fapi/v3/positionRisk, one-way mode
+            amount = float(position_info['positionAmt'])
+            self.symbol = position_info['symbol']
+            self.side = "long" if amount > 0 else "short"
+            self.quantity = abs(amount)
+            self.entry_price = float(position_info['entryPrice'])
+            self.market_price = float(position_info['markPrice'])
+            self.unrealized_pnl = float(position_info['unRealizedProfit'])
+
+        elif exchange == "alpaca":  # /v2/positions
+            self.symbol = position_info['symbol']
+            self.side = position_info['side']
+            self.quantity = abs(float(position_info['qty']))
+            self.entry_price = float(position_info['avg_entry_price'])
+            self.market_price = float(position_info['current_price'])
+            self.unrealized_pnl = float(position_info['unrealized_pl'])
+
+        if symbol is not None:
+            self.symbol = symbol
