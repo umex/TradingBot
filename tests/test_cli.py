@@ -1,10 +1,16 @@
+import http.client
+import json
+import socket
+import threading
+import time
 from pathlib import Path
 
 import pytest
 
 import cli
+from engine.api import read_token
 from engine.factory import StrategyConfigError, build_strategy
-from tests.helpers import FakeClient, make_contract
+from tests.helpers import FakeClient, FakeExchange, make_contract, make_service
 
 EXAMPLE_CONFIG = Path(__file__).parent.parent / "config.example.toml"
 ALPACA_EXAMPLE_CONFIG = Path(__file__).parent.parent / "config.alpaca.example.toml"
@@ -79,9 +85,68 @@ class TestParseArgs:
 
         assert (args.command, args.verbose) == ("gui", False)
 
+    def test_daemon(self):
+        args = cli.parse_args(["daemon", "--config", "bot.toml", "--port", "9000"])
+
+        assert (args.command, args.config, args.host, args.port) == ("daemon", "bot.toml", "127.0.0.1", 9000)
+
     @pytest.mark.parametrize("argv", [[], ["run"], ["trade"]])
     def test_usage_errors_exit_2(self, argv):
         with pytest.raises(SystemExit) as exc:
             cli.parse_args(argv)
 
         assert exc.value.code == 2
+
+
+class TestDaemon:
+    def free_port(self):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            return sock.getsockname()[1]
+
+    def get(self, port, path):
+        token = read_token()  # What a client finds: the file the daemon created
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+        conn.request("GET", path, headers={"Authorization": f"Bearer {token}"})
+        response = conn.getresponse()
+        return response.status, json.loads(response.read())
+
+    def test_serves_the_api_with_the_config_preloaded_until_stopped(self, tmp_path, isolated_config):
+        config = tmp_path / "bot.toml"
+        config.write_text('''
+[[strategies]]
+exchange = "Alpaca"
+strategy_type = "Breakout"
+symbol = "BTC/USD"
+timeframe = "1m"
+balance_pct = 5
+take_profit = 2
+stop_loss = 1
+params = { min_volume = 0 }
+''')
+        service, exchanges = make_service(Alpaca=FakeExchange(contracts={"BTC/USD": make_contract("BTC/USD")}))
+        port = self.free_port()
+        args = cli.parse_args(["daemon", "--config", str(config), "--port", str(port)])
+        stop = threading.Event()
+        result = {}
+        thread = threading.Thread(target=lambda: result.update(code=cli.run_daemon(args, service, stop)))
+        thread.start()
+
+        try:
+            for _ in range(50):
+                try:
+                    status, body = self.get(port, "/v1/strategies")
+                    break
+                except OSError:
+                    time.sleep(0.05)
+            assert status == 200
+            assert [(s["id"], s["symbol"], s["status"]) for s in body["strategies"]] == [(1, "BTC/USD", "running")]
+        finally:
+            stop.set()
+            thread.join(timeout=5)
+
+        assert result == {"code": 0}
+        assert (isolated_config / "tradingbot" / "api-token").exists()
+        assert exchanges["Alpaca"].clients[0].ws.closed
+        with pytest.raises(OSError):
+            self.get(port, "/v1/health")

@@ -26,9 +26,10 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 from engine.connectors.alpaca import AlpacaClient
 from engine.connectors.binance_futures import BinanceFuturesClient
 from engine.credentials import alpaca_paper_credentials, binance_testnet_credentials
-from engine.factory import StrategyConfigError, build_strategy, start_strategy, stop_strategy
+from engine.factory import (BASE_PARAMS, STRATEGY_PARAMS, StrategyConfigError, build_strategy, start_strategy,
+                            stop_strategy)
 from engine.models import Position, Trade
-from engine.strategies import Strategy
+from engine.strategies import TF_EQUIV, Strategy
 
 logger = logging.getLogger("service")
 
@@ -149,6 +150,17 @@ class BotService:
             raise ExchangeConnectError(f"{name} websocket did not connect within {self._ws_timeout_s} seconds")
 
         return client
+
+    def strategy_types(self) -> Dict[str, Any]:
+        """What a strategy spec can contain: exchanges, timeframes, and each strategy type's parameters."""
+        return {
+            "exchanges": list(self._exchanges),
+            "timeframes": list(TF_EQUIV),
+            "base_params": list(BASE_PARAMS),
+            "strategy_types": [{"name": name, "params": {param: data_type.__name__ for param, data_type in
+                                                         params.items()}}
+                               for name, params in STRATEGY_PARAMS.items()],
+        }
 
     def start_strategy(self, spec: Mapping[str, Any]) -> int:
         """Start one strategy from a factory config dict (see engine/factory.py) and return its id."""

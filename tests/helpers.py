@@ -5,7 +5,9 @@ network: strategies get a client that records orders instead of sending them.
 
 from types import SimpleNamespace
 
+from engine.credentials import MissingCredentialsError
 from engine.models import Candle, Contract
+from engine.service import BotService
 
 MINUTE_MS = 60_000
 START_MS = 1_700_000_040_000  # A round minute, so candle boundaries are easy to read
@@ -78,3 +80,39 @@ class FakeClient:
 
     def subscribe_channel(self, contracts, channel):
         self.subscriptions.append((tuple(c.symbol for c in contracts), channel))
+
+
+# BotService with fake exchanges
+
+HISTORY = make_candles([100.0] * 30)
+
+
+def spec(exchange="Fake", symbol="BTCUSDT", **overrides):
+    return {"exchange": exchange, "strategy_type": "Breakout", "symbol": symbol, "timeframe": "1m",
+            "balance_pct": 5, "take_profit": 2, "stop_loss": 1, "params": {"min_volume": 0}, **overrides}
+
+
+class FakeExchange:
+    """An entry for BotService's exchanges mapping that hands out FakeClients and counts connections."""
+
+    def __init__(self, credentials=("key", "secret"), **client_kwargs):
+        self.credentials = credentials
+        self.client_kwargs = {"historical": HISTORY, **client_kwargs}
+        self.clients = []
+
+    def load_credentials(self):
+        if self.credentials is None:
+            raise MissingCredentialsError("FAKE_KEY must be set")
+        return self.credentials
+
+    def connect(self, key, secret):
+        self.clients.append(FakeClient(**self.client_kwargs))
+        return self.clients[-1]
+
+    def entry(self):
+        return self.load_credentials, self.connect
+
+
+def make_service(**exchanges):
+    exchanges = exchanges or {"Fake": FakeExchange()}
+    return BotService({name: e.entry() for name, e in exchanges.items()}, ws_timeout_s=0), exchanges

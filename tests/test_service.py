@@ -6,41 +6,7 @@ from engine.factory import StrategyConfigError, StrategyStartError
 from engine.models import Position
 from engine.service import (BotService, ExchangeConnectError, ExchangeRequestError, PositionNotFoundError,
                             UnknownStrategyError)
-from tests.helpers import FakeClient, make_candles, make_contract
-
-HISTORY = make_candles([100.0] * 30)
-
-
-def spec(exchange="Fake", symbol="BTCUSDT", **overrides):
-    return {"exchange": exchange, "strategy_type": "Breakout", "symbol": symbol, "timeframe": "1m",
-            "balance_pct": 5, "take_profit": 2, "stop_loss": 1, "params": {"min_volume": 0}, **overrides}
-
-
-class FakeExchange:
-    """An entry for BotService's exchanges mapping that hands out FakeClients and counts connections."""
-
-    def __init__(self, credentials=("key", "secret"), **client_kwargs):
-        self.credentials = credentials
-        self.client_kwargs = {"historical": HISTORY, **client_kwargs}
-        self.clients = []
-
-    def load_credentials(self):
-        if self.credentials is None:
-            raise MissingCredentialsError("FAKE_KEY must be set")
-        return self.credentials
-
-    def connect(self, key, secret):
-        self.clients.append(FakeClient(**self.client_kwargs))
-        return self.clients[-1]
-
-    def entry(self):
-        return self.load_credentials, self.connect
-
-
-def make_service(**exchanges):
-    exchanges = exchanges or {"Fake": FakeExchange()}
-    return BotService({name: e.entry() for name, e in exchanges.items()}, ws_timeout_s=0), exchanges
-
+from tests.helpers import FakeExchange, make_service, spec
 
 class TestStart:
     def test_returns_an_id_and_registers_with_the_client(self):

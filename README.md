@@ -77,6 +77,36 @@ US equities are not connected yet.
 on a paper account: what worked, the two problems it found, one trade from
 start to finish, and the limits that are still there.
 
+## Daemon and local API
+
+`cli.py daemon` runs strategies like `cli.py run`, and also serves a small
+JSON API on 127.0.0.1:8787 to start, list and stop them while it runs, see
+positions and trades, and close positions. `--config FILE` starts the
+strategies in a config file right away.
+
+Every call except `/v1/health` needs a bearer token, so that other programs
+and web pages open in a browser can't place orders through it. Nothing has
+to be set up: on first start the daemon writes a random token to
+`~/.config/tradingbot/api-token`, readable only by you, and clients on the
+same machine read it from there. `TRADINGBOT_API_TOKEN` overrides the file.
+
+```bash
+set -a; source .env; set +a
+python cli.py daemon &
+
+H="Authorization: Bearer $(cat ~/.config/tradingbot/api-token)"
+curl -H "$H" localhost:8787/v1/strategy-types
+curl -H "$H" localhost:8787/v1/strategies -d '{"exchange": "Alpaca", "strategy_type": "Breakout",
+  "symbol": "BTC/USD", "timeframe": "1m", "balance_pct": 5, "take_profit": 2, "stop_loss": 1,
+  "params": {"min_volume": 0.003}}'
+curl -H "$H" localhost:8787/v1/positions?exchange=Alpaca
+curl -H "$H" -X DELETE "localhost:8787/v1/strategies/1?close_position=true"
+```
+
+The endpoints and error codes are listed at the top of
+[engine/api.py](engine/api.py). Strategies don't survive a restart of the
+daemon; positions do, because they live on the exchange.
+
 ## Tests
 
 ```bash
