@@ -161,6 +161,12 @@ class TestStrategies:
 
         assert (status, body["error"]) == (400, {"code": "invalid_request", "message": "Unsupported timeframe '2m'"})
 
+    def test_bad_parameter_value_is_400_not_500(self, api):
+        status, body = api.request("POST", "/v1/strategies", spec(params={"min_volume": "lots"}))
+
+        assert (status, body["error"]) == (400, {"code": "invalid_request",
+                                                 "message": "min_volume must be a float, not 'lots'"})
+
     @pytest.mark.parametrize("raw", ["[1, 2]", "{not json", ""])
     def test_body_must_be_a_json_object(self, api, raw):
         assert error_code(api.request("POST", "/v1/strategies", raw=raw)) == (400, "invalid_request")

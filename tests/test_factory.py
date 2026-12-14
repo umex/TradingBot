@@ -45,6 +45,12 @@ class TestBuildStrategy:
         ({"stop_loss": None}, "Missing stop_loss parameter"),
         ({"params": {}}, "Missing min_volume parameter"),
         ({"params": None}, "Missing min_volume parameter"),
+        ({"balance_pct": "five"}, "balance_pct must be a float, not 'five'"),
+        ({"params": {"min_volume": "lots"}}, "min_volume must be a float, not 'lots'"),
+        ({"params": {"min_volume": [10]}}, "min_volume must be a float, not \\[10\\]"),
+        ({"params": [10]}, "params must be a mapping of names to values, not \\[10\\]"),
+        ({"strategy_type": "Technical", "params": {"rsi_length": "14.5", "ema_fast": 12, "ema_slow": 26,
+                                                   "ema_signal": 9}}, "rsi_length must be an int, not '14.5'"),
     ])
     def test_rejects_bad_config(self, client, overrides, message):
         with pytest.raises(StrategyConfigError, match=f"^{message}$"):

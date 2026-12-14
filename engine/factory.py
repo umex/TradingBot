@@ -80,19 +80,28 @@ def build_strategy(config: Mapping[str, Any], clients: Mapping[str, Any]) -> Str
 
     base_values: Dict[str, float] = {}
     for name in BASE_PARAMS:
-        if config.get(name) is None:
-            raise StrategyConfigError(f"Missing {name} parameter")
-        base_values[name] = float(config[name])
+        base_values[name] = _coerce(name, config.get(name), float)
 
     raw_params = config.get("params") or {}
+    if not isinstance(raw_params, Mapping):
+        raise StrategyConfigError(f"params must be a mapping of names to values, not {raw_params!r}")
     params: Dict[str, Any] = {}
     for name, data_type in STRATEGY_PARAMS[strategy_type].items():
-        if raw_params.get(name) is None:
-            raise StrategyConfigError(f"Missing {name} parameter")
-        params[name] = data_type(raw_params[name])
+        params[name] = _coerce(name, raw_params.get(name), data_type)
 
     return STRATEGY_CLASSES[strategy_type](client, contract, exchange, timeframe, base_values["balance_pct"],
                                            base_values["take_profit"], base_values["stop_loss"], params)
+
+
+def _coerce(name: str, value: Any, data_type: type) -> Any:
+    """Convert a parameter value (a number, or the text of a GUI entry box or a CLI flag) to its type."""
+    if value is None:
+        raise StrategyConfigError(f"Missing {name} parameter")
+    try:
+        return data_type(value)
+    except (TypeError, ValueError):
+        raise StrategyConfigError(f"{name} must be a{'n' if data_type is int else ''} {data_type.__name__}, "
+                                  f"not {value!r}") from None
 
 
 def start_strategy(strategy: Strategy, key: Hashable) -> None:
