@@ -171,6 +171,59 @@ class TestStop:
         with pytest.raises(UnknownStrategyError, match=f"No running strategy with id {strategy_id}"):
             service.stop_strategy(strategy_id)
 
+    def test_stop_leaves_the_position_open_by_default(self):
+        service, exchanges = make_service()
+        strategy_id = service.start_strategy(spec())
+        client = exchanges["Fake"].clients[0]
+        client.strategies[strategy_id]._open_position(1)
+
+        info = service.stop_strategy(strategy_id)
+
+        assert [o["side"] for o in client.orders] == ["buy"]
+        assert len(info["open_trades"]) == 1 and "closed_trades" not in info
+
+    def test_stop_with_close_exits_only_its_own_trade(self):
+        service, exchanges = make_service()
+        mine = service.start_strategy(spec())
+        other = service.start_strategy(spec(timeframe="5m"))  # Same symbol
+        client = exchanges["Fake"].clients[0]
+        client.strategies[mine]._open_position(1)
+        client.strategies[other]._open_position(1)
+
+        info = service.stop_strategy(mine, close_position=True)
+
+        assert [o["side"] for o in client.orders] == ["buy", "buy", "SELL"]
+        assert client.orders[-1]["quantity"] == 0.5
+        assert info["open_trades"] == []
+        assert [(t["strategy_id"], t["status"]) for t in info["closed_trades"]] == [(mine, "closed")]
+        assert [t["status"] for t in service.trades(other)] == ["open"]
+        assert client.closed_positions == []  # Not the whole exchange position
+
+    def test_stop_with_close_skips_a_trade_that_has_not_filled(self, caplog):
+        service, exchanges = make_service()
+        strategy_id = service.start_strategy(spec())
+        client = exchanges["Fake"].clients[0]
+        client.strategies[strategy_id]._open_position(1)
+        client.strategies[strategy_id].trades[0].entry_price = None  # Acknowledged, fill not seen yet
+
+        info = service.stop_strategy(strategy_id, close_position=True)
+
+        assert info["closed_trades"] == [] and len(info["open_trades"]) == 1
+        assert "has not filled yet" in caplog.text
+
+    def test_stop_with_close_when_the_exit_is_rejected(self, caplog):
+        service, exchanges = make_service()
+        strategy_id = service.start_strategy(spec())
+        client = exchanges["Fake"].clients[0]
+        client.strategies[strategy_id]._open_position(1)
+        client.place_order = lambda *args, **kwargs: None
+
+        info = service.stop_strategy(strategy_id, close_position=True)
+
+        assert info["status"] == "stopped"
+        assert info["closed_trades"] == [] and len(info["open_trades"]) == 1
+        assert "rejected the exit order" in caplog.text
+
     def test_shutdown_stops_everything_and_closes_clients(self):
         service, exchanges = make_service()
         service.start_strategies([spec(), spec(timeframe="5m")])

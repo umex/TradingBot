@@ -120,6 +120,29 @@ class TestTakeProfitStopLoss:
         assert client.orders == []
 
 
+class TestCloseTrade:
+    """The exit used by take profit / stop loss and by stopping a strategy with its position closed."""
+
+    @pytest.mark.parametrize("side, exit_side", [("long", "SELL"), ("short", "BUY")])
+    def test_market_order_the_other_way(self, client, side, exit_side):
+        strategy = make_strategy(client)
+        trade = open_trade(strategy, side)
+
+        assert strategy.close_trade(trade) is True
+
+        assert client.orders == [{"symbol": "BTCUSDT", "type": "MARKET", "quantity": 0.5, "side": exit_side}]
+        assert (trade.status, strategy.ongoing_position) == ("closed", False)
+
+    def test_rejected_exit_leaves_the_trade_open(self, client):
+        strategy = make_strategy(client)
+        trade = open_trade(strategy, "long")
+        client.place_order = lambda *args, **kwargs: None
+
+        assert strategy.close_trade(trade) is False
+
+        assert (trade.status, strategy.ongoing_position) == ("open", True)
+
+
 class TestOpenPosition:
     def test_long_signal_buys_and_records_the_fill(self, client):
         strategy = make_strategy(client)

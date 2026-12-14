@@ -178,9 +178,12 @@ class BotService:
 
         return ids
 
-    def stop_strategy(self, strategy_id: int) -> Dict[str, Any]:
+    def stop_strategy(self, strategy_id: int, close_position: bool = False) -> Dict[str, Any]:
         """
-        Stop a running strategy and return its final state. Its open position, if any, stays on the exchange.
+        Stop a running strategy and return its final state. By default its open trade stays open on the exchange.
+        With close_position, each of its own open trades is exited with a market order, the same way take profit
+        and stop loss exit; other strategies or manual trades in the same symbol are left alone. A trade that
+        cannot be closed (its entry hasn't filled yet, or the exchange rejects the order) stays in open_trades.
         :raises UnknownStrategyError: No running strategy has this id.
         """
         with self._lock:
@@ -188,10 +191,28 @@ class BotService:
             if entry is None or entry.status != "running":
                 raise UnknownStrategyError(f"No running strategy with id {strategy_id}")
 
+            # Unregister first, so no incoming trade can trigger take profit / stop loss while we close
             stop_strategy(entry.strategy.client, strategy_id)
             entry.status = "stopped"
             entry.stopped_at = time.time()
+
+        closed = []
+        if close_position:
+            # Outside the lock: each exit is a REST call
+            for trade in [t for t in list(entry.strategy.trades) if t.status == "open"]:
+                if trade.entry_price is None or not trade.quantity:
+                    logger.warning("Strategy %s: trade %s has not filled yet, so it was not closed", strategy_id,
+                                   trade.entry_id)
+                elif entry.strategy.close_trade(trade):
+                    closed.append(_trade_info(strategy_id, trade))
+                else:
+                    logger.warning("Strategy %s: the exchange rejected the exit order for trade %s", strategy_id,
+                                   trade.entry_id)
+
+        with self._lock:
             info = self._info(entry)
+        if close_position:
+            info["closed_trades"] = closed
 
         logger.info("Stopped strategy %s: %s", strategy_id, describe(info))
         return info

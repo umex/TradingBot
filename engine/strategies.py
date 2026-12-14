@@ -205,21 +205,34 @@ class Strategy:
             events.info(f"{'Stop loss' if sl_triggered else 'Take profit'} for {self.contract.symbol} {self.tf} "
                           f"| Current Price = {price} (Execution price was {trade.entry_price})")
 
-            order_side = "SELL" if trade.side == "long" else "BUY"
+            self.close_trade(trade)
 
-            if not self.client.futures:
-                # Make sure we don't sell more than what's in the available balance on Binance Spot
-                current_balances = self.client.get_balances()
-                if current_balances is not None:
-                    if order_side == "SELL" and self.contract.base_asset in current_balances:
-                        trade.quantity = min(current_balances[self.contract.base_asset].free, trade.quantity)
+    def close_trade(self, trade: Trade) -> bool:
 
-            order_status = self.client.place_order(self.contract, "MARKET", trade.quantity, order_side)
+        """
+        Exit an open trade with a market order in the other direction. Used by take profit / stop loss, and when
+        a strategy is stopped with its position closed.
+        :return: True if the exchange accepted the exit order.
+        """
 
-            if order_status is not None:
-                events.info(f"Exit order on {self.contract.symbol} {self.tf} placed successfully")
-                trade.status = "closed"
-                self.ongoing_position = False
+        order_side = "SELL" if trade.side == "long" else "BUY"
+
+        if not self.client.futures:
+            # Make sure we don't sell more than what's in the available balance on Binance Spot
+            current_balances = self.client.get_balances()
+            if current_balances is not None:
+                if order_side == "SELL" and self.contract.base_asset in current_balances:
+                    trade.quantity = min(current_balances[self.contract.base_asset].free, trade.quantity)
+
+        order_status = self.client.place_order(self.contract, "MARKET", trade.quantity, order_side)
+
+        if order_status is None:
+            return False
+
+        events.info(f"Exit order on {self.contract.symbol} {self.tf} placed successfully")
+        trade.status = "closed"
+        self.ongoing_position = False
+        return True
 
 
 
