@@ -1,13 +1,15 @@
 """
-Command line entry point for the trading bot.
+Command line entry point for the trading bot. `pip install -e .` installs it
+as the `tradingbot` command; `python cli.py ...` does the same without
+installing.
 
-    python cli.py run config.example.toml   # headless: strategies from a TOML file
-    python cli.py daemon [--config FILE]    # headless, plus a local JSON API to manage strategies
-    python cli.py gui                       # optional tkinter desktop app (Binance only)
+    tradingbot run config.example.toml   # headless: strategies from a TOML file
+    tradingbot daemon [--config FILE]    # headless, plus a local JSON API to manage strategies
+    tradingbot gui                       # optional tkinter desktop app (Binance only)
 
-    python cli.py strategy start|list|stop|types   # manage a running daemon's strategies
-    python cli.py position list|close              # positions on the exchange
-    python cli.py trade list                       # trades the strategies made
+    tradingbot strategy start|list|stop|types   # manage a running daemon's strategies
+    tradingbot position list|close              # positions on the exchange
+    tradingbot trade list                       # trades the strategies made
 
 Strategies run on the Binance Futures testnet or Alpaca paper trading, chosen
 per strategy in the config. Credentials come from the environment (see
@@ -31,7 +33,7 @@ import sys
 import threading
 import time
 import tomllib
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import urlencode
 
 from engine.connectors.binance_futures import BinanceFuturesClient
@@ -59,6 +61,13 @@ class _Parser(argparse.ArgumentParser):
     def error(self, message):
         self.print_usage(sys.stderr)
         self.exit(EXIT_ERROR, f"{self.prog}: error: {message}\n")
+
+
+def any_case(names: Iterable[str]) -> Callable[[str], str]:
+    """An argparse type that accepts a name in any case (alpaca -> Alpaca). Text that matches no name is passed
+    through unchanged, so `choices` rejects it with the usual message."""
+    by_lower = {name.lower(): name for name in names}
+    return lambda text: by_lower.get(text.lower(), text)
 
 
 def key_value(text: str) -> Tuple[str, Any]:
@@ -118,11 +127,12 @@ def add_client_commands(commands, client: argparse.ArgumentParser, dry_run: argp
     verbs = strategy.add_subparsers(dest="verb", required=True, metavar="VERB")
 
     start = verbs.add_parser("start", parents=[client, dry_run], help="Start a strategy",
-                             epilog="example: strategy start --exchange Alpaca --type Breakout --symbol BTC/USD "
+                             epilog="example: tradingbot strategy start --exchange alpaca --type breakout --symbol BTC/USD "
                                     "--timeframe 1m --balance-pct 1 --take-profit 2 --stop-loss 1 "
                                     "--param min_volume=0.5")
-    start.add_argument("--exchange", required=True, choices=list(EXCHANGES))
-    start.add_argument("--type", required=True, choices=list(STRATEGY_PARAMS), help="Strategy type")
+    start.add_argument("--exchange", required=True, type=any_case(EXCHANGES), choices=list(EXCHANGES))
+    start.add_argument("--type", required=True, type=any_case(STRATEGY_PARAMS), choices=list(STRATEGY_PARAMS),
+                       help="Strategy type")
     start.add_argument("--symbol", required=True, help="e.g. BTC/USD on Alpaca, BTCUSDT on Binance")
     start.add_argument("--timeframe", required=True, choices=list(TF_EQUIV))
     start.add_argument("--balance-pct", required=True, type=float, help="%% of the balance to use per trade")
@@ -151,14 +161,14 @@ def add_client_commands(commands, client: argparse.ArgumentParser, dry_run: argp
 
     listing = verbs.add_parser("list", parents=[client],
                                help="List open positions and the strategies holding them")
-    listing.add_argument("--exchange", choices=list(EXCHANGES),
+    listing.add_argument("--exchange", type=any_case(EXCHANGES), choices=list(EXCHANGES),
                          help="Ask this exchange (default: every exchange a strategy is connected to)")
     listing.set_defaults(request=lambda a: ("GET", "/v1/positions", None,
                                             {"exchange": a.exchange} if a.exchange else {}))
 
     close = verbs.add_parser("close", parents=[client, dry_run],
                              help="Close a whole position with a market order")
-    close.add_argument("--exchange", required=True, choices=list(EXCHANGES))
+    close.add_argument("--exchange", required=True, type=any_case(EXCHANGES), choices=list(EXCHANGES))
     close.add_argument("--symbol", required=True)
     close.set_defaults(request=lambda a: ("POST", "/v1/positions/close",
                                           {"exchange": a.exchange, "symbol": a.symbol}, {}))
@@ -358,8 +368,9 @@ def print_json(data: Any, stream=None) -> None:
     print(json.dumps(data, indent=2), file=stream or sys.stdout)
 
 
-def main(argv: List[str]) -> int:
-    args = parse_args(argv)
+def main(argv: Optional[List[str]] = None) -> int:
+    """The `tradingbot` command calls this without arguments, so it reads sys.argv itself."""
+    args = parse_args(sys.argv[1:] if argv is None else argv)
 
     if args.command in ("strategy", "position", "trade"):
         # stdout carries the JSON answer, so log messages (e.g. a token file warning) go to stderr

@@ -2,7 +2,9 @@ import http.client
 import json
 import socket
 import threading
+import sys
 import time
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -12,7 +14,8 @@ from engine.api import read_token
 from engine.factory import StrategyConfigError, build_strategy
 from tests.helpers import FakeClient, FakeExchange, make_contract, make_service
 
-EXAMPLE_CONFIG = Path(__file__).parent.parent / "config.example.toml"
+ROOT = Path(__file__).parent.parent
+EXAMPLE_CONFIG = ROOT / "config.example.toml"
 ALPACA_EXAMPLE_CONFIG = Path(__file__).parent.parent / "config.alpaca.example.toml"
 
 
@@ -96,6 +99,43 @@ class TestParseArgs:
             cli.parse_args(argv)
 
         assert exc.value.code == 1  # 2 is kept for authentication problems
+
+
+class TestTradingbotCommand:
+    @pytest.mark.parametrize("argv", [
+        ["strategy", "start", "--exchange", "alpaca", "--type", "BREAKOUT", "--symbol", "BTC/USD", "--timeframe", "1m",
+         "--balance-pct", "1", "--take-profit", "2", "--stop-loss", "1"],
+        ["position", "close", "--exchange", "ALPACA", "--symbol", "BTC/USD"],
+        ["position", "list", "--exchange", "aLpAcA"],
+    ])
+    def test_exchange_and_type_in_any_case(self, argv):
+        args = cli.parse_args(argv)
+
+        assert args.exchange == "Alpaca"
+        assert getattr(args, "type", "Breakout") == "Breakout"
+
+    def test_unknown_names_are_still_refused(self):
+        with pytest.raises(SystemExit) as exc:
+            cli.parse_args(["position", "list", "--exchange", "kraken"])
+
+        assert exc.value.code == 1
+
+    def test_main_reads_sys_argv_when_called_without_arguments(self, monkeypatch, capsys):
+        # The installed `tradingbot` script calls main() with no arguments
+        monkeypatch.setattr(sys, "argv", ["tradingbot", "position", "close", "--exchange", "alpaca",
+                                          "--symbol", "BTC/USD", "--dry-run"])
+
+        assert cli.main() == 0
+        assert json.loads(capsys.readouterr().out)["body"] == {"exchange": "Alpaca", "symbol": "BTC/USD"}
+
+    def test_pyproject_installs_the_command_and_every_package(self):
+        project = tomllib.loads((ROOT / "pyproject.toml").read_text())
+        folders = sorted({str(p.parent.relative_to(ROOT)).replace("/", ".")
+                          for folder in ("engine", "interface") for p in (ROOT / folder).rglob("*.py")})
+
+        assert project["project"]["scripts"] == {"tradingbot": "cli:main"}
+        # A new package folder that isn't listed would be missing from `pip install .`
+        assert sorted(project["tool"]["setuptools"]["packages"]) == folders
 
 
 class TestDaemon:

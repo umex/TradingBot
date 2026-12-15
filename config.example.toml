@@ -1,5 +1,5 @@
 # Strategies for cli.py. Each [[strategies]] block starts one strategy on the
-# Binance Futures testnet. Run with:  python cli.py run config.example.toml
+# Binance Futures testnet. Run with:  tradingbot run config.example.toml
 # For Alpaca paper trading see config.alpaca.example.toml.
 #
 # exchange       "Binance" (the default when left out) or "Alpaca"

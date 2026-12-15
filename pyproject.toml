@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tradingbot"
+version = "0.2.0"
+description = "Learning project from 2021, revived for Alpaca: trading strategies on Alpaca paper trading and the Binance Futures testnet, run by a local daemon and managed from the command line"
+readme = "README.md"
+requires-python = ">=3.12"
+dynamic = ["dependencies"]
+
+# `pip install -e .` puts the `tradingbot` command on the PATH; `python cli.py` keeps working
+[project.scripts]
+tradingbot = "cli:main"
+
+[tool.setuptools]
+py-modules = ["cli"]
+packages = ["engine", "engine.connectors", "interface"]
+
+# One list of dependencies: requirements.txt, which the Dockerfile also installs
+[tool.setuptools.dynamic]
+dependencies = { file = ["requirements.txt"] }

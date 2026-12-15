@@ -3,6 +3,9 @@ __pycache__/
 *.pyc
 .venv/
 venv/
+# Created by pip install -e .
+*.egg-info/
+build/
 
 # IDE
 .idea/

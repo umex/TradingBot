@@ -63,7 +63,7 @@ class ApiClient:
                                         headers={"Authorization": f"Bearer {self.token}"})
         except requests.ConnectionError:
             raise ApiClientError("daemon_unreachable", f"Cannot reach the daemon at {self.url} "
-                                                       f"(is `cli.py daemon` running?)") from None
+                                                       f"(is `tradingbot daemon` running?)") from None
         except requests.Timeout:
             raise ApiClientError("timeout", f"No answer from the daemon at {self.url} within "
                                             f"{self.timeout_s:g} s") from None

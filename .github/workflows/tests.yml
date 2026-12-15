@@ -32,6 +32,11 @@ jobs:
           cache-dependency-path: requirements*.txt
       - run: python -m pip install -r requirements-dev.txt
       - run: python -m pytest
+      - name: tradingbot command
+        # A regular install, run from outside the repo, so a module missing from pyproject.toml fails here
+        run: |
+          python -m pip install .
+          cd "$RUNNER_TEMP" && tradingbot --help
 
   docker:
     name: Docker image

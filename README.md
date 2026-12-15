@@ -28,14 +28,16 @@ rework.
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -e .      # the dependencies, and the tradingbot command
 cp .env.example .env   # then fill in your Binance Futures TESTNET key pair
 set -a; source .env; set +a
-python cli.py gui
+tradingbot gui
 ```
 
-The GUI is optional: `cli.py gui` opens the 2021 tkinter app, and
-`cli.py run` (below) does the same trading without it.
+`python cli.py ...` does the same as `tradingbot ...` without installing.
+
+The GUI is optional: `tradingbot gui` opens the 2021 tkinter app, and
+`tradingbot run` (below) does the same trading without it.
 
 Credentials are read from the `BINANCE_TESTNET_KEY` and
 `BINANCE_TESTNET_SECRET` environment variables. Never use live keys with
@@ -52,7 +54,7 @@ both exchanges.
 ```bash
 # ALPACA_API_KEY and ALPACA_SECRET_KEY in .env (paper keys)
 set -a; source .env; set +a
-python cli.py run config.alpaca.example.toml
+tradingbot run config.alpaca.example.toml
 ```
 
 The variable names are the ones Alpaca's CLI and MCP server use, so one
@@ -79,9 +81,9 @@ start to finish, and the limits that are still there.
 
 ## Daemon and local API
 
-`cli.py daemon` runs strategies like `cli.py run`, and also serves a small
-JSON API on 127.0.0.1:8787 to start, list and stop them while it runs, see
-positions and trades, and close positions. `--config FILE` starts the
+`tradingbot daemon` runs strategies like `tradingbot run`, and also serves a
+small JSON API on 127.0.0.1:8787 to start, list and stop them while it runs,
+see positions and trades, and close positions. `--config FILE` starts the
 strategies in a config file right away.
 
 Every call except `/v1/health` needs a bearer token, so that other programs
@@ -98,16 +100,16 @@ sending it.
 
 ```bash
 set -a; source .env; set +a
-python cli.py daemon &
+tradingbot daemon &
 
-python cli.py strategy types
-python cli.py strategy start --exchange Alpaca --type Breakout --symbol BTC/USD \
+tradingbot strategy types
+tradingbot strategy start --exchange alpaca --type breakout --symbol BTC/USD \
     --timeframe 1m --balance-pct 5 --take-profit 2 --stop-loss 1 --param min_volume=0.003
-python cli.py strategy list
-python cli.py position list --exchange Alpaca
-python cli.py trade list --strategy-id 1
-python cli.py strategy stop 1 --close-position
-python cli.py position close --exchange Alpaca --symbol BTC/USD
+tradingbot strategy list
+tradingbot position list --exchange Alpaca
+tradingbot trade list --strategy-id 1
+tradingbot strategy stop 1 --close-position
+tradingbot position close --exchange Alpaca --symbol BTC/USD
 ```
 
 `TRADINGBOT_API_URL` (or `--url`) points the commands at a daemon on another
@@ -125,7 +127,7 @@ daemon; positions do, because they live on the exchange.
 ## Guardrails
 
 Every strategy start goes through the same limits, whether it comes from
-`cli.py run`, the daemon's API or the CLI commands
+`tradingbot run`, the daemon's API or the CLI commands
 ([engine/guardrails.py](engine/guardrails.py)):
 
 - **Paper and testnet only.** Each exchange client reports whether it is on
@@ -156,13 +158,13 @@ the local API (served for real on a random port) and the CLI commands.
 
 ## Running headless
 
-`cli.py run` runs the strategies listed in a TOML file without the GUI, logs to
-stdout, and shuts down cleanly on Ctrl+C or SIGTERM. Copy
+`tradingbot run` runs the strategies listed in a TOML file without the GUI,
+logs to stdout, and shuts down cleanly on Ctrl+C or SIGTERM. Copy
 `config.example.toml` to start your own.
 
 ```bash
 set -a; source .env; set +a
-python cli.py run config.example.toml
+tradingbot run config.example.toml
 ```
 
 Or in a container, which ships only the engine and the CLI:
