@@ -28,6 +28,7 @@ Docker image work without tkinter.
 import argparse
 import json
 import logging
+import os
 import signal
 import sys
 import threading
@@ -45,6 +46,9 @@ from engine.service import EXCHANGES, BotService, ExchangeConnectError, close_cl
 from engine.strategies import TF_EQUIV
 
 DEFAULT_EXCHANGE = "Binance"
+
+# The daemon's default address when --host isn't given; the Docker image sets 0.0.0.0
+HOST_VARIABLE = "TRADINGBOT_API_HOST"
 
 # Exit codes, as Alpaca's CLI uses them
 EXIT_OK, EXIT_ERROR, EXIT_AUTH = 0, 1, 2
@@ -106,8 +110,8 @@ def parse_args(argv: List[str]) -> argparse.Namespace:
     daemon = commands.add_parser("daemon", parents=[common],
                                  help="Run strategies headless and manage them through a local JSON API")
     daemon.add_argument("--config", help="TOML config file with strategies to start right away")
-    daemon.add_argument("--host", default=DEFAULT_HOST,
-                        help=f"Address to listen on (default: {DEFAULT_HOST}, this machine only)")
+    daemon.add_argument("--host", default=os.environ.get(HOST_VARIABLE) or DEFAULT_HOST,
+                        help=f"Address to listen on (default: ${HOST_VARIABLE} or {DEFAULT_HOST}, this machine only)")
     daemon.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"Port to listen on (default: {DEFAULT_PORT})")
     daemon.add_argument("--status-interval", type=float, default=60,
                         help="Seconds between status lines; 0 disables them (default: 60)")
@@ -264,8 +268,8 @@ def run_daemon(args: argparse.Namespace, service: BotService = None,
         return 1
 
     if args.host not in ("127.0.0.1", "localhost", "::1"):
-        logger.warning("The API listens on %s, so other machines can reach it; only the token protects it",
-                       args.host)
+        logger.warning("The API listens on %s, not only on loopback, so anything that can reach port %s can call it; "
+                       "only the token protects it", args.host, args.port)
 
     return run_service(service, configs, args.status_interval, server, stop_requested)
 
@@ -325,8 +329,7 @@ def run_gui(args: argparse.Namespace) -> int:
         # Imported here so that only this command needs tkinter and the interface package
         from interface.root_component import Root
     except ImportError as e:
-        logger.error("The GUI is unavailable (%s). It needs tkinter and the interface package, "
-                     "neither of which is in the Docker image.", e)
+        logger.error("The GUI is unavailable (%s). It needs tkinter, which the Docker image doesn't have.", e)
         return 1
 
     try:

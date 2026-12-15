@@ -148,7 +148,7 @@ python -m pytest
 ```
 
 GitHub Actions runs the same suite on Python 3.12 and 3.14 for every push
-and pull request, and builds the Docker image.
+and pull request, and builds and runs the Docker image.
 
 The tests run offline against a fake exchange client. They cover the
 indicators (RSI against hand-computed values, MACD against a written-out
@@ -167,10 +167,46 @@ set -a; source .env; set +a
 tradingbot run config.example.toml
 ```
 
-Or in a container, which ships only the engine and the CLI:
+## Docker
+
+The image runs `tradingbot daemon`, with the same API and commands as
+above. It has no tkinter, so `tradingbot gui` doesn't work in it.
 
 ```bash
 docker build -t tradingbot .
-docker run --rm --env-file .env tradingbot
-docker run --rm --env-file .env -v "$PWD/my-config.toml:/app/config.toml:ro" tradingbot run config.toml
+docker run -d --name tradingbot --env-file .env -p 127.0.0.1:8787:8787 tradingbot
+
+docker exec tradingbot tradingbot strategy start --exchange alpaca --type breakout \
+    --symbol BTC/USD --timeframe 1m --balance-pct 5 --take-profit 2 --stop-loss 1
+docker exec tradingbot tradingbot strategy list
+docker logs -f tradingbot
+docker stop tradingbot    # SIGTERM: stops the strategies and logs a summary
+```
+
+Inside the container the daemon listens on 0.0.0.0, because the image sets
+`TRADINGBOT_API_HOST=0.0.0.0`: on the container's own 127.0.0.1 it couldn't
+be reached through a published port. `-p 127.0.0.1:8787:8787` publishes the
+port on this machine only, and the token still protects every call except
+`/v1/health`, which the image's health check uses (`docker ps` shows
+"healthy").
+
+`docker exec` runs the commands inside the container, where they find the
+token the daemon created. It stays there until the container is removed. To
+use the commands from this machine instead, give them that token:
+
+```bash
+export TRADINGBOT_API_TOKEN=$(docker exec tradingbot cat /home/bot/.config/tradingbot/api-token)
+tradingbot strategy list
+```
+
+Or set `TRADINGBOT_API_TOKEN` in `.env`, so the daemon (through
+`--env-file`) and your shell (through `source .env`) use the same one.
+
+Strategies from a config file, started with the daemon, and the headless
+runner without the API:
+
+```bash
+docker run -d --name tradingbot --env-file .env -p 127.0.0.1:8787:8787 \
+    -v "$PWD/my-config.toml:/app/config.toml:ro" tradingbot daemon --config config.toml
+docker run --rm --env-file .env --no-healthcheck tradingbot run config.example.toml
 ```

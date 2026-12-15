@@ -48,5 +48,26 @@ jobs:
         run: |
           docker run --rm tradingbot:ci --help
           # Without credentials the runner must refuse to start, with exit code 1
-          set +e; docker run --rm tradingbot:ci; code=$?; set -e
+          set +e; docker run --rm tradingbot:ci run config.example.toml; code=$?; set -e
           test "$code" -eq 1
+      - name: Daemon
+        run: |
+          # The default command: the daemon, published on the runner's loopback. A daemon
+          # with no strategies needs no credentials. A short health interval so this doesn't wait 30 s.
+          docker run -d --name bot -p 127.0.0.1:8787:8787 --health-interval 2s tradingbot:ci
+          for i in $(seq 30); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' bot)" = healthy ] && break
+            sleep 2
+          done
+          test "$(docker inspect -f '{{.State.Health.Status}}' bot)" = healthy
+          # From the host: health needs no token, everything else does
+          curl -fsS http://127.0.0.1:8787/v1/health
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/v1/strategies)" = 401
+          # Inside the container the CLI finds the token the daemon created
+          docker exec bot tradingbot strategy list | jq -e '.strategies == []'
+          # docker stop sends SIGTERM; the daemon must shut down cleanly, with exit code 0
+          docker stop bot
+          test "$(docker inspect -f '{{.State.ExitCode}}' bot)" = 0
+      - name: Daemon logs
+        if: always()
+        run: docker logs bot || true
