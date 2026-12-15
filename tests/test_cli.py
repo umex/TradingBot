@@ -130,8 +130,12 @@ class TestTradingbotCommand:
 
     def test_pyproject_installs_the_command_and_every_package(self):
         project = tomllib.loads((ROOT / "pyproject.toml").read_text())
+        # Every top-level folder with Python code, except the ones that aren't part of the program
+        not_installed = {"tests", "docs", "build", "venv"}
         folders = sorted({str(p.parent.relative_to(ROOT)).replace("/", ".")
-                          for folder in ("engine", "interface") for p in (ROOT / folder).rglob("*.py")})
+                          for top in ROOT.iterdir()
+                          if top.is_dir() and top.name not in not_installed and not top.name.startswith((".", "_"))
+                          for p in top.rglob("*.py")})
 
         assert project["project"]["scripts"] == {"tradingbot": "cli:main"}
         # A new package folder that isn't listed would be missing from `pip install .`

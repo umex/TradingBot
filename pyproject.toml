@@ -16,7 +16,8 @@ tradingbot = "cli:main"
 
 [tool.setuptools]
 py-modules = ["cli"]
-packages = ["engine", "engine.connectors", "interface"]
+# database: the GUI saves its workspace with it
+packages = ["engine", "engine.connectors", "interface", "database"]
 
 # One list of dependencies: requirements.txt, which the Dockerfile also installs
 [tool.setuptools.dynamic]
