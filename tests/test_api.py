@@ -161,6 +161,12 @@ class TestStrategies:
 
         assert (status, body["error"]) == (400, {"code": "invalid_request", "message": "Unsupported timeframe '2m'"})
 
+    def test_over_a_limit_is_403(self, api):
+        status, body = api.request("POST", "/v1/strategies", spec(balance_pct=50))
+
+        assert (status, body["error"]["code"]) == (403, "guardrail")
+        assert "over the limit of 10 %" in body["error"]["message"]
+
     def test_bad_parameter_value_is_400_not_500(self, api):
         status, body = api.request("POST", "/v1/strategies", spec(params={"min_volume": "lots"}))
 

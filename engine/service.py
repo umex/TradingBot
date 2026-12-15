@@ -10,6 +10,9 @@ lists strategies the same way.
 Everything the service returns is plain data (dicts, lists, numbers and
 strings) that can go straight into JSON.
 
+Every strategy start goes through the limits in engine/guardrails.py
+(paper and testnet only, balance_pct per strategy, running strategies).
+
 Stopping a strategy does not close its position. Positions belong to the
 exchange and stay open there; list_positions() shows them and
 close_position() closes one.
@@ -28,6 +31,7 @@ from engine.connectors.binance_futures import BinanceFuturesClient
 from engine.credentials import alpaca_paper_credentials, binance_testnet_credentials
 from engine.factory import (BASE_PARAMS, STRATEGY_PARAMS, StrategyConfigError, build_strategy, start_strategy,
                             stop_strategy)
+from engine.guardrails import Limits
 from engine.models import Position, Trade
 from engine.strategies import TF_EQUIV, Strategy
 
@@ -106,8 +110,10 @@ class _Entry:
 
 class BotService:
     def __init__(self, exchanges: Mapping[str, ExchangeSpec] = EXCHANGES,
-                 ws_timeout_s: float = WS_CONNECT_TIMEOUT_S):
+                 ws_timeout_s: float = WS_CONNECT_TIMEOUT_S, limits: Optional[Limits] = None):
+        """:raises GuardrailError: limits is None and a limit's environment variable has an invalid value."""
         self._exchanges = exchanges
+        self._limits = limits or Limits.from_env()
         self._ws_timeout_s = ws_timeout_s
         self._clients: Dict[str, Any] = {}
         self._entries: Dict[int, _Entry] = {}
@@ -123,6 +129,7 @@ class BotService:
         read before any client is created, so a missing key fails before anything connects.
         :raises StrategyConfigError: An exchange name is unknown.
         :raises MissingCredentialsError: A credential environment variable is not set.
+        :raises GuardrailError: A client is not on a paper or testnet account.
         :raises ExchangeConnectError: A client returned no contracts or its websocket did not connect.
         """
         names = [name for name in dict.fromkeys(exchanges) if name not in self._clients]
@@ -139,6 +146,12 @@ class BotService:
 
     def _connect_one(self, name: str, key: str, secret: str) -> Any:
         client = self._exchanges[name][1](key, secret)
+
+        try:
+            self._limits.check_paper(name, client)
+        except Exception:
+            close_client(client)
+            raise
 
         if not client.contracts:
             close_client(client)
@@ -160,6 +173,7 @@ class BotService:
             "strategy_types": [{"name": name, "params": {param: data_type.__name__ for param, data_type in
                                                          params.items()}}
                                for name, params in STRATEGY_PARAMS.items()],
+            "limits": self._limits.as_dict(),
         }
 
     def start_strategy(self, spec: Mapping[str, Any]) -> int:
@@ -171,12 +185,20 @@ class BotService:
         Start several strategies and return their ids. Every spec is validated before any strategy starts, so a
         typo in the last one doesn't leave the first ones running. A strategy that fails to start (e.g. no
         historical data) raises StrategyStartError; the ones started before it keep running.
+        :raises GuardrailError: The strategies would go over a limit (see engine/guardrails.py); none start.
         """
         specs = [dict(spec) for spec in specs]
 
+        # Held until the strategies are registered, so two requests can't both pass the count check
         with self._start_lock:
+            with self._lock:
+                running = sum(entry.status == "running" for entry in self._entries.values())
+            self._limits.check_count(running, len(specs))
+
             self.connect(spec.get("exchange") for spec in specs)
             strategies = [build_strategy(spec, self._clients) for spec in specs]
+            for strategy in strategies:
+                self._limits.check_balance_pct(strategy.balance_pct)
 
             ids = []
             for spec, strategy in zip(specs, strategies):

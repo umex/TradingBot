@@ -92,6 +92,15 @@ class TestStrategyCommands:
         assert (code, out) == (1, None)
         assert err == {"error": {"code": "invalid_request", "message": "Unknown symbol 'DOGE/USD' on Alpaca"}}
 
+    def test_over_a_limit_exits_1(self, daemon, run):
+        url, _ = daemon
+        argv = list(START)
+        argv[argv.index("--balance-pct") + 1] = "50"
+
+        code, _, err = run(*argv, url=url)
+
+        assert (code, err["error"]["code"]) == (1, "guardrail")
+
     def test_unknown_strategy(self, daemon, run):
         url, _ = daemon
 

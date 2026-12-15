@@ -20,7 +20,8 @@ published by mistake. Nobody has to set it up: see resolve_token().
     GET    /v1/trades                     {"trades": [...]}; ?strategy_id=1 for one strategy
 
 Errors are {"error": {"code": ..., "message": ...}} with a matching status:
-400 invalid_request, 401 unauthorized, 404 not_found, 405 method_not_allowed,
+400 invalid_request, 401 unauthorized, 403 guardrail (over a limit, see
+engine/guardrails.py), 404 not_found, 405 method_not_allowed,
 502 exchange_error, 503 credentials_missing, 500 internal_error.
 """
 
@@ -37,6 +38,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from engine.credentials import MissingCredentialsError
 from engine.factory import StrategyConfigError, StrategyStartError
+from engine.guardrails import GuardrailError
 from engine.service import (BotService, ExchangeConnectError, ExchangeRequestError, PositionNotFoundError,
                             UnknownStrategyError)
 
@@ -105,8 +107,9 @@ class ApiError(Exception):
         self.code = code
 
 
-# Service exceptions -> (HTTP status, error code). Checked in order.
+# Service exceptions -> (HTTP status, error code). Checked in order, so subclasses come first.
 ERRORS = [
+    (GuardrailError, 403, "guardrail"),
     (StrategyConfigError, 400, "invalid_request"),
     (UnknownStrategyError, 404, "not_found"),
     (PositionNotFoundError, 404, "not_found"),

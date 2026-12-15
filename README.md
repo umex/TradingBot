@@ -122,6 +122,22 @@ The endpoints and error codes are listed at the top of
 [engine/api.py](engine/api.py). Strategies don't survive a restart of the
 daemon; positions do, because they live on the exchange.
 
+## Guardrails
+
+Every strategy start goes through the same limits, whether it comes from
+`cli.py run`, the daemon's API or the CLI commands
+([engine/guardrails.py](engine/guardrails.py)):
+
+- **Paper and testnet only.** Each exchange client reports whether it is on
+  a paper or testnet account, and any client that isn't is refused before a
+  strategy uses it. There is no setting to allow live trading.
+- **`balance_pct` at most 10 per strategy**, or `TRADINGBOT_MAX_BALANCE_PCT`.
+- **At most 5 strategies running at once**, or `TRADINGBOT_MAX_STRATEGIES`.
+
+With the defaults the strategies commit at most about half the balance at
+once. A start over a limit fails with error code `guardrail` (HTTP 403) and
+starts nothing. `strategy types` shows the limits in force.
+
 ## Tests
 
 ```bash

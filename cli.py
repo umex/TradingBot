@@ -228,11 +228,12 @@ def log_summary(strategies: List[Dict[str, Any]]) -> None:
 def run_headless(args: argparse.Namespace, service: BotService = None) -> int:
     try:
         configs = load_config(args.config)
+        service = service or BotService()  # Reads the limits; a bad TRADINGBOT_MAX_* value fails here
     except (OSError, tomllib.TOMLDecodeError, StrategyConfigError) as e:
         logger.error("%s", e)
         return 1
 
-    return run_service(service or BotService(), configs, args.status_interval)
+    return run_service(service, configs, args.status_interval)
 
 
 def run_daemon(args: argparse.Namespace, service: BotService = None,
@@ -240,11 +241,11 @@ def run_daemon(args: argparse.Namespace, service: BotService = None,
     try:
         configs = load_config(args.config) if args.config else []
         token, token_source = resolve_token()
+        service = service or BotService()
     except (OSError, tomllib.TOMLDecodeError, StrategyConfigError) as e:
         logger.error("%s", e)
         return 1
 
-    service = service or BotService()
     try:
         server = ApiServer(service, token, args.host, args.port)
         server.token_source = token_source

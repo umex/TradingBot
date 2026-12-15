@@ -41,6 +41,7 @@ class FakeClient:
     """Stands in for BinanceFuturesClient: records orders, fills them immediately at a set price."""
 
     futures = True
+    paper = True  # BotService refuses clients that aren't on a paper or testnet account
 
     def __init__(self, contracts=None, historical=None, fill_price=100.0, trade_size=0.5):
         self.contracts = contracts if contracts is not None else {"BTCUSDT": make_contract()}

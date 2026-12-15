@@ -18,6 +18,9 @@ from engine.strategies import TechnicalStrategy, BreakoutStrategy
 logger = logging.getLogger()
 
 
+TESTNET_URLS = ("https://testnet.binancefuture.com", "https://testnet.binance.vision")
+
+
 class BinanceFuturesClient:
     def __init__(self, public_key: str, secret_key: str, testnet: bool, futures: bool):
 
@@ -95,6 +98,11 @@ class BinanceFuturesClient:
             logger.error("Error while making request %s to %s: %s (errorcode %s)",
                          method, endpoint, response.json(), response.status_code)
             return None
+
+    @property
+    def paper(self) -> bool:
+        """True when orders go to a testnet. Checked by engine/guardrails.py."""
+        return self._base_url in TESTNET_URLS
 
     def get_contracts(self) -> typing.Dict[str, Contract]:
 

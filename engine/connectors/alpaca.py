@@ -107,6 +107,11 @@ class AlpacaClient:
                      response.status_code)
         return None
 
+    @property
+    def paper(self) -> bool:
+        """True when orders go to the paper-trading API. Checked by engine/guardrails.py."""
+        return self._trading_url == PAPER_TRADING_URL
+
     def get_contracts(self) -> typing.Dict[str, Contract]:
         assets = self._make_request("GET", self._trading_url + "/v2/assets",
                                     {"asset_class": "crypto", "status": "active"})
