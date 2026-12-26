@@ -19,6 +19,7 @@ Any front end (the GUI, a CLI, a backtester) builds strategies through here,
 so validation and startup happen the same way everywhere.
 """
 
+import math
 from typing import Any, Dict, Hashable, Mapping
 
 from engine.strategies import TF_EQUIV, BreakoutStrategy, Strategy, TechnicalStrategy
@@ -57,7 +58,7 @@ def build_strategy(config: Mapping[str, Any], clients: Mapping[str, Any]) -> Str
     :param config: Strategy config dict, see the module docstring.
     :param clients: Exchange clients by exchange name, e.g. {"Binance": BinanceFuturesClient(...),
         "Alpaca": AlpacaClient(...)}.
-    :raises StrategyConfigError: When a value is unknown or missing.
+    :raises StrategyConfigError: When a value is unknown, missing or out of range.
     """
 
     strategy_type = config.get("strategy_type")
@@ -81,6 +82,11 @@ def build_strategy(config: Mapping[str, Any], clients: Mapping[str, Any]) -> Str
     base_values: Dict[str, float] = {}
     for name in BASE_PARAMS:
         base_values[name] = _coerce(name, config.get(name), float)
+    # At 0 or below, the exit level is at or past the entry price, so the trade would close on the next tick.
+    # balance_pct has its own check, with its limit, in engine/guardrails.py
+    for name in ("take_profit", "stop_loss"):
+        if base_values[name] <= 0:
+            raise StrategyConfigError(f"{name} must be above 0, not {base_values[name]:g}")
 
     raw_params = config.get("params") or {}
     if not isinstance(raw_params, Mapping):
@@ -94,14 +100,21 @@ def build_strategy(config: Mapping[str, Any], clients: Mapping[str, Any]) -> Str
 
 
 def _coerce(name: str, value: Any, data_type: type) -> Any:
-    """Convert a parameter value (a number, or the text of a GUI entry box or a CLI flag) to its type."""
+    """
+    Convert a parameter value (a number, or the text of a GUI entry box or a CLI flag) to its type. nan and
+    infinity are refused: every comparison with nan is false, so a nan stop loss would never trigger, and neither
+    value exists in JSON.
+    """
     if value is None:
         raise StrategyConfigError(f"Missing {name} parameter")
     try:
-        return data_type(value)
-    except (TypeError, ValueError):
+        number = data_type(value)
+    except (TypeError, ValueError, OverflowError):  # OverflowError: int(infinity)
         raise StrategyConfigError(f"{name} must be a{'n' if data_type is int else ''} {data_type.__name__}, "
                                   f"not {value!r}") from None
+    if not math.isfinite(number):
+        raise StrategyConfigError(f"{name} must be a finite number, not {value!r}")
+    return number
 
 
 def start_strategy(strategy: Strategy, key: Hashable) -> None:

@@ -173,6 +173,15 @@ class TestStrategies:
         assert (status, body["error"]) == (400, {"code": "invalid_request",
                                                  "message": "min_volume must be a float, not 'lots'"})
 
+    @pytest.mark.parametrize("value, message", [(-1, "stop_loss must be above 0, not -1"),
+                                                (float("nan"), "stop_loss must be a finite number, not nan")])
+    def test_bad_stop_loss_starts_nothing(self, api, value, message):
+        # Python's json writes and reads nan as NaN, so it can arrive in a request body
+        status, body = api.request("POST", "/v1/strategies", spec(stop_loss=value))
+
+        assert (status, body["error"]) == (400, {"code": "invalid_request", "message": message})
+        assert api.request("GET", "/v1/strategies") == (200, {"strategies": []})
+
     @pytest.mark.parametrize("raw", ["[1, 2]", "{not json", ""])
     def test_body_must_be_a_json_object(self, api, raw):
         assert error_code(api.request("POST", "/v1/strategies", raw=raw)) == (400, "invalid_request")

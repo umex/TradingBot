@@ -51,6 +51,16 @@ class TestBuildStrategy:
         ({"params": [10]}, "params must be a mapping of names to values, not \\[10\\]"),
         ({"strategy_type": "Technical", "params": {"rsi_length": "14.5", "ema_fast": 12, "ema_slow": 26,
                                                    "ema_signal": 9}}, "rsi_length must be an int, not '14.5'"),
+        ({"take_profit": 0}, "take_profit must be above 0, not 0"),
+        ({"take_profit": -2}, "take_profit must be above 0, not -2"),
+        ({"stop_loss": 0}, "stop_loss must be above 0, not 0"),
+        ({"stop_loss": "-1.5"}, "stop_loss must be above 0, not -1.5"),
+        ({"stop_loss": "nan"}, "stop_loss must be a finite number, not 'nan'"),
+        ({"take_profit": float("inf")}, "take_profit must be a finite number, not inf"),
+        ({"balance_pct": float("nan")}, "balance_pct must be a finite number, not nan"),
+        ({"params": {"min_volume": float("nan")}}, "min_volume must be a finite number, not nan"),
+        ({"strategy_type": "Technical", "params": {"rsi_length": float("inf"), "ema_fast": 12, "ema_slow": 26,
+                                                   "ema_signal": 9}}, "rsi_length must be an int, not inf"),
     ])
     def test_rejects_bad_config(self, client, overrides, message):
         with pytest.raises(StrategyConfigError, match=f"^{message}$"):
