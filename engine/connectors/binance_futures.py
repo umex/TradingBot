@@ -173,7 +173,9 @@ class BinanceFuturesClient:
 
         return balances
 
-    def place_order(self, contract: Contract, order_type: str, quantity: float, side: str, price=None, timeInForce=None) -> typing.Dict[str, OrderStatus]:
+    def place_order(self, contract: Contract, order_type: str, quantity: float, side: str, price=None, timeInForce=None) -> typing.Optional[OrderStatus]:
+        """Place an order. Returns None if the request failed or the exchange rejected it (the log has its reply)."""
+
         data = dict()
         data['symbol'] = contract.symbol
         data['side'] = side.upper()
@@ -195,9 +197,7 @@ class BinanceFuturesClient:
         else:
             order_status = self._make_request("POST", "/api/v3/order", data)
 
-        order_status = OrderStatus(order_status, self.platform)
-
-        return order_status
+        return OrderStatus(order_status, self.platform) if order_status is not None else None
 
     def cancel_order(self, contract: Contract, order_id: int) -> typing.Dict[str, OrderStatus]:
         data = dict()

@@ -1,5 +1,5 @@
 """
-Binance Futures client: position requests only. The client is built without its constructor (which connects
+Binance Futures client: order and position requests. The client is built without its constructor (which connects
 and starts a websocket) and its request helper is faked, so nothing leaves the machine.
 """
 
@@ -7,7 +7,8 @@ import pytest
 
 from engine.connectors.binance_futures import BinanceFuturesClient
 from engine.models import Position
-from tests.helpers import make_contract
+from engine.strategies import Strategy
+from tests.helpers import make_candles, make_contract
 
 POSITION_RISK = [
     {"symbol": "BTCUSDT", "positionSide": "BOTH", "positionAmt": "-0.2009", "entryPrice": "50893.28",
@@ -67,3 +68,37 @@ def test_close_none_when_rejected(client):
     position = Position(POSITION_RISK[0], "binance_futures")
 
     assert client.close_position(make_contract("BTCUSDT"), position) is None
+
+
+def test_place_order(client):
+    client.answer = {"orderId": 42, "status": "FILLED", "avgPrice": "100.5", "executedQty": "0.5"}
+
+    status = client.place_order(make_contract("BTCUSDT"), "MARKET", 0.5, "buy")
+
+    method, endpoint, data = client.requests[0]
+    assert (method, endpoint) == ("POST", "/fapi/v1/order")
+    assert (data["symbol"], data["side"], data["type"], data["quantity"]) == ("BTCUSDT", "BUY", "MARKET", 0.5)
+    assert (status.order_id, status.status, status.avg_price, status.executed_qty) == (42, "filled", 100.5, 0.5)
+
+
+def test_place_order_none_when_rejected(client):
+    client.answer = None
+
+    assert client.place_order(make_contract("BTCUSDT"), "MARKET", 0.5, "buy") is None
+
+
+def test_strategy_survives_rejected_orders(client):
+    # The real client under a strategy: the fake client in tests/helpers.py can't show what place_order returns
+    client.get_trade_size = lambda contract, price, balance_pct: 0.5
+    strategy = Strategy(client, make_contract("BTCUSDT"), "Binance", "1m", 5.0, 2.0, 1.0, "Test")
+    strategy.candles = make_candles([100.0])
+
+    client.answer = None
+    strategy._open_position(1)
+    assert (strategy.trades, strategy.ongoing_position) == ([], False)
+
+    client.answer = {"orderId": 42, "status": "FILLED", "avgPrice": "100", "executedQty": "0.5"}
+    strategy._open_position(1)
+    client.answer = None
+    assert strategy.close_trade(strategy.trades[0]) is False
+    assert (strategy.trades[0].status, strategy.ongoing_position) == ("open", True)
